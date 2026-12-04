@@ -24,9 +24,15 @@ Expected behavior variants:
 - **T3 (R2, B1, B5):** Add a script-level test for the default arguments. It must display all seeded items without an exception. Also verify the existing empty-result message on an empty database.
 - **T4 (R2, B3):** Add parametrized script-level tests for automatic keyword, research-question, and research-topic selection. Verify that automatic selection follows the stated priority when more than one argument is populated.
 - **T5 (R3, B4):** Add script-level tests proving that explicit query types remain authoritative and that explicit empty keyword search returns all items.
-- **T6 (Regression):** Run the complete pytest suite and applicable formatting, pylint, and mypy checks. Perform an end-to-end CLI invocation against a temporary populated database with the default query configuration and with only `technical_challenge_id` supplied.
+- **T6 (R4):** Add a test requiring the default `query_type` to be null. Review the README retrieval section against the implementation and perform an end-to-end CLI invocation against a temporary populated database with the default query configuration and with only `technical_challenge_id` supplied.
+- **T7 (Regression):** Run the complete pytest suite and applicable formatting, pylint, and mypy checks.
 
-Test results will be recorded here after implementation.
+Final verification:
+
+- Before implementation, the focused run had 13 failures and 37 passes. The failures reproduced `sqlite3.OperationalError: fts5: syntax error near ""` for empty keyword queries and showed that research-attribute arguments were ignored in default keyword mode.
+- After implementation, the complete suite passed with 536 tests. The retrieval tests cover T1 through T6, including the null default configuration and all explicit query types.
+- Black and isort checks passed for all changed Python files. Focused pylint rated the two changed runtime modules 10.00/10, and focused mypy reported no issues. Repository-wide pylint and mypy still report existing diagnostics in unchanged files.
+- The actual Hydra CLI returned two seeded items with default query arguments. With only `technical_challenge_id=tc1`, it returned only the linked item. Both commands completed without an SQLite exception.
 
 ### 3. High-level solution design
 

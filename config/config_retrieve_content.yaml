@@ -8,8 +8,10 @@ hydra_root: ${user_settings.hydra_root}
 hydra_dir: ${user_settings.hydra_dir}
 db_path: ${user_settings.db_path}
 
-# Query configuration
-query_type: keywords  # keywords | research_question | technical_challenge | research_topic | influence_score
+# Query configuration. Null query_type selects a query from the arguments below.
+# Explicit types: keywords | research_question | technical_challenge |
+# research_topic | influence_score
+query_type: null
 keyword_query: ""
 research_question_id: ""
 technical_challenge_id: ""
