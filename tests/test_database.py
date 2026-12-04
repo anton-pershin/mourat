@@ -6,11 +6,12 @@ import tempfile
 
 import pytest
 
-from mourat.database import apply_schema, init_db
+from mourat.database import apply_schema
 from mourat.database import business_domain as bd
-from mourat.database import research_domain as rd
 from mourat.database import content_item as ci
+from mourat.database import init_db
 from mourat.database import query_engine as qe
+from mourat.database import research_domain as rd
 
 
 @pytest.fixture()
@@ -255,6 +256,15 @@ class TestQueryEngine:
         results = qe.search_by_keywords(conn, "alpha")
         assert len(results) == 1
         assert results[0]["id"] == "item1"
+
+    @pytest.mark.parametrize("query", ["", "   ", "\t\n"])
+    def test_search_by_empty_keywords_returns_all_items(self, conn, query):
+        results = qe.search_by_keywords(conn, query)
+        assert [result["id"] for result in results] == ["item1", "item2"]
+
+    def test_search_by_empty_keywords_applies_score_filter(self, conn):
+        results = qe.search_by_keywords(conn, "", min_relevance=50)
+        assert [result["id"] for result in results] == ["item1"]
 
     def test_search_by_influence_score(self, conn):
         results = qe.search_by_influence_score(conn, 50)

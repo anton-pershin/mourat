@@ -22,10 +22,30 @@ logger = logging.getLogger("mourat")
 
 CONFIG_NAME = "config_retrieve_content"
 
+_QUERY_ARGUMENTS = (
+    ("keyword_query", "keywords"),
+    ("research_question_id", "research_question"),
+    ("technical_challenge_id", "technical_challenge"),
+    ("research_topic_id", "research_topic"),
+)
+
+
+def _resolve_query_type(cfg):
+    """Resolve an omitted query type from the populated query arguments."""
+    query_type = cfg.get("query_type")
+    if query_type:
+        return query_type
+
+    for argument, candidate in _QUERY_ARGUMENTS:
+        value = cfg.get(argument)
+        if value is not None and str(value).strip():
+            return candidate
+    return "keywords"
+
 
 def run_query(conn, cfg):
     """Execute the configured query and display results."""
-    query_type = cfg.get("query_type", "keywords")
+    query_type = _resolve_query_type(cfg)
 
     if query_type == "keywords":
         results = search_by_keywords(

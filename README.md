@@ -335,7 +335,7 @@ scores, and URLs. It does not run an LLM or a collection pipeline.
 **Configuration:** `config/config_retrieve_content.yaml` supplies the database path,
 query type, query arguments, and optional score limits.
 
-The supported query types and their main arguments are:
+The supported explicit query types and their main arguments are:
 
 | `query_type` | Main argument | Optional score argument |
 |--------------|---------------|-------------------------|
@@ -344,6 +344,11 @@ The supported query types and their main arguments are:
 | `technical_challenge` | `technical_challenge_id` | `min_relevance_score` |
 | `research_topic` | `research_topic_id` | `min_relevance_score` |
 | `influence_score` | `min_influence_score` | `max_influence_score` |
+
+`query_type` is null by default. The script then selects the first populated argument in
+this order: `keyword_query`, `research_question_id`, `technical_challenge_id`, and
+`research_topic_id`. With none of these arguments, it returns all stored items. Set an
+explicit `query_type` to override this selection.
 
 For example:
 
@@ -354,9 +359,18 @@ python -m mourat.scripts.retrieve_content \
   keyword_query="transformer"
 ```
 
-Keyword search uses SQLite FTS5 and supports Boolean operators and prefix terms.
-Research-attribute queries follow the relevance links written by collection pipelines.
-Influence-score queries select a score range.
+Keyword search uses SQLite FTS5 and supports Boolean operators and prefix terms. An
+empty or whitespace-only keyword query applies no keyword filter and returns all items,
+subject to the optional score filter. Research-attribute queries follow the relevance
+links written by collection pipelines. Influence-score queries select a score range.
+
+A technical-challenge ID selects its query automatically:
+
+```bash
+python -m mourat.scripts.retrieve_content \
+  db_path=/path/to/mourat.db \
+  technical_challenge_id=tc1
+```
 
 ### `calibrate_subreddit_stats.py`
 

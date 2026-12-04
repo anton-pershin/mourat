@@ -11,20 +11,28 @@ def search_by_keywords(
     """Full-text search via FTS5 with optional relevance score filter.
 
     Supports boolean operators (AND, OR, NOT) and prefix matching (term*).
+    An empty or whitespace-only query returns all content items.
     """
-    sql = """
-        SELECT ci.*
-        FROM content_items ci
-        JOIN content_items_fts fts ON ci.rowid = fts.rowid
-        WHERE content_items_fts MATCH ?
-    """
-    params: list = [query]
+    params: list = []
+    if not query or not query.strip():
+        sql = "SELECT ci.* FROM content_items ci"
+        if min_relevance is not None:
+            sql += " WHERE ci.influence_score >= ?"
+            params.append(min_relevance)
+        sql += " ORDER BY ci.rowid"
+    else:
+        sql = """
+            SELECT ci.*
+            FROM content_items ci
+            JOIN content_items_fts fts ON ci.rowid = fts.rowid
+            WHERE content_items_fts MATCH ?
+        """
+        params.append(query)
+        if min_relevance is not None:
+            sql += " AND ci.influence_score >= ?"
+            params.append(min_relevance)
+        sql += " ORDER BY fts.rank"
 
-    if min_relevance is not None:
-        sql += " AND ci.influence_score >= ?"
-        params.append(min_relevance)
-
-    sql += " ORDER BY fts.rank"
     rows = conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
 
