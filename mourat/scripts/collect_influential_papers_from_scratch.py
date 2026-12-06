@@ -153,8 +153,9 @@ def collect_influential_papers_from_scratch_main(cfg: DictConfig) -> None:
     step_id = "1"
     candidates: PaperCandidateCollection = discoverer({}, step_id=step_id)
 
+    paper_graph_client = hydra.utils.instantiate(cfg.paper_graph_client)
     resolver: PaperResolver = hydra.utils.instantiate(cfg.paper_resolver)(
-        monitoring_handler
+        monitoring_handler, paper_graph_client=paper_graph_client
     )
     step_id = "2"
     resolved: ResolvedPaperCollection = resolver(candidates, step_id=step_id)

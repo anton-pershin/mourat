@@ -9,6 +9,7 @@ import os
 import sqlite3
 import tempfile
 from datetime import date
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1173,6 +1174,64 @@ class TestLoadAttributes:
             db_conn, self._make_cfg(research_question_ids=["ghost"])
         )
         assert blocks == []
+
+
+def test_from_scratch_script_wires_resolution_graph_client(
+    tmp_path, monkeypatch, caplog
+):
+    """The configured graph client must reach PaperResolver before step 2."""
+    import logging
+
+    import hydra
+    from hydra import compose, initialize_config_dir
+
+    from mourat.database import business_domain as bd
+    from mourat.database import init_db
+    from mourat.scripts.collect_influential_papers_from_scratch import (
+        collect_influential_papers_from_scratch_main,
+    )
+
+    db_path = tmp_path / "papers.db"
+    conn = init_db(str(db_path))
+    bd.create_technical_challenge(conn, "tc1", "Memory")
+    conn.close()
+
+    config_dir = Path(__file__).resolve().parent.parent / "config"
+    with initialize_config_dir(config_dir=str(config_dir), version_base="1.3"):
+        cfg = compose(
+            config_name="config_collect_influential_papers_from_scratch",
+            overrides=[
+                f"++db_path={db_path}",
+                "technical_challenge_ids=[tc1]",
+                "monitoring_handler=dummy_test",
+                "db_writer.enabled=false",
+                "jsonl_writer.enabled=false",
+            ],
+        )
+
+    class EmptyDiscoverer:
+        def __init__(self, monitoring_handler, model, attribute_description, **kwargs):
+            pass
+
+        def __call__(self, data, step_id):
+            return PaperCandidateCollection(papers=[])
+
+    monkeypatch.setattr(
+        "mourat.collectors.paper_discoverer.PaperDiscoverer", EmptyDiscoverer
+    )
+    real_instantiate = hydra.utils.instantiate
+
+    def instantiate_with_test_models(node, *args, **kwargs):
+        target = node.get("_target_", "") if hasattr(node, "get") else ""
+        if target == "pydantic_ai.models.openai.OpenAIResponsesModel":
+            return TestModel()
+        return real_instantiate(node, *args, **kwargs)
+
+    monkeypatch.setattr(hydra.utils, "instantiate", instantiate_with_test_models)
+    with caplog.at_level(logging.INFO, logger="mourat"):
+        collect_influential_papers_from_scratch_main(cfg)
+
+    assert "Pipeline complete: 0 discovered, 0 resolved, 0 scored" in caplog.text
 
 
 # --- Seed loading (spec 11 task 7, FR1) ---
