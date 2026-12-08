@@ -7,9 +7,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-
+import requests
 from comourat.clients.openalex import OpenAlexClient
 from comourat.clients.paper_graph import PaperIdentity, PaperPage, PaperRecord
+
 from mourat.collectors.arxiv import ArxivPaperCollector
 from mourat.collectors.seed_expander import SeedExpander
 from mourat.collectors.semantic_scholar import SemanticScholarPaperCollector
@@ -503,6 +504,69 @@ class TestSeedExpander:
         result = _make_expander(client)(SeedCollection(seeds=[_make_seed()]), "2")
         assert len(result.papers) == 1
         assert result.papers[0].provenance == ["forward_citations", "relevance_search"]
+
+    def test_terminal_failure_skips_only_the_failed_seed(self, caplog):
+        """A terminal request error preserves candidates from other seeds."""
+        client = MagicMock()
+        failed = _make_seed(
+            content_item_id="failed-content",
+            arxiv_id=None,
+            doi="10.1000/failed",
+            title="Failed Seed",
+        )
+        successful = _make_seed(
+            content_item_id="successful-content",
+            arxiv_id="2401.00002",
+            title="Successful Seed",
+        )
+
+        def citations(identity, _continuation):
+            if identity.doi == "10.1000/failed":
+                raise requests.exceptions.HTTPError("HTTP 429")
+            return PaperPage(papers=[_record("10.1000/success", "Surviving Candidate")])
+
+        client.get_citations.side_effect = citations
+        client.search_papers.return_value = PaperPage(papers=[])
+        client.get_references.return_value = []
+        handler = MagicMock()
+        expander = SeedExpander(
+            monitoring_handler=handler,
+            paper_graph_client=client,
+            forward_budget=1,
+            search_budget=1,
+            backward_budget=1,
+        )
+
+        with caplog.at_level(
+            logging.WARNING, logger="comourat.collectors.seed_expander"
+        ):
+            result = expander(
+                SeedCollection(seeds=[failed, successful]),
+                "2",
+            )
+
+        assert [paper.title for paper in result.papers] == ["Surviving Candidate"]
+        assert result.papers[0].provenance == ["forward_citations"]
+        client.search_papers.assert_called_once_with("Successful Seed", None)
+        client.get_references.assert_called_once()
+        assert client.get_references.call_args.args[0].arxiv_id == "2401.00002"
+        warning = caplog.text
+        for fragment in (
+            "Failed Seed",
+            "content_item_id=failed-content",
+            "arxiv_id=None",
+            "doi=10.1000/failed",
+            "forward_citations",
+            "HTTP 429",
+            "remaining expansion is skipped",
+            "other seeds continue",
+        ):
+            assert fragment in warning
+        monitoring = handler.call_args.kwargs["text_for_monitoring"]
+        assert "Seeds expanded: 1, skipped: 1, candidates out: 1" in monitoring
+        assert "forward_citations: 1 candidates" in monitoring
+        assert "relevance_search: 0 candidates" in monitoring
+        assert "backward_references: 0 candidates" in monitoring
 
     def test_budgets_bound_each_generator(self):
         client = MagicMock()

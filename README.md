@@ -264,6 +264,12 @@ retrieved item.
 - Seed expansion combines forward citations, title-based relevance search, and backward
   references. It applies per-generator budgets, removes duplicate work IDs, and keeps
   provenance.
+- Provider clients retain their configured bounded retry policies. If a graph request
+  fails after those retries, expansion logs a warning with the seed's available
+  identifiers, the active generator, and the error. It discards that seed's partial
+  records, skips its remaining expansion, and continues with the other seeds.
+  Candidates from successful seeds continue through the pipeline and enabled writers.
+  If every seed fails, the existing empty-candidate pipeline path continues.
 - Expansion and canonical resolution can use different graph providers.
 - The influence-floor stage uses a configured percentile of the resolved seeds'
   normalized influence values. A null percentile disables the threshold comparison.

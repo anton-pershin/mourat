@@ -7,20 +7,20 @@ This spec implements GitHub issue #47. It extends the terminal-failure containme
 Implementation repositories:
 
 - `anton-pershin/mourat`: management repository, pipeline adapter, pipeline regression tests, and documentation.
-- `anton-pershin/comourat`: `SeedExpanderCore` and its focused tests. This change is a required dependency because the core owns the per-seed generator loop and is the only layer that can identify the active generator without changing provider clients.
+- `anton-pershin/comourat`: `SeedExpanderCore` and its focused tests. This change is a required dependency because the core owns the per-seed generator loop and is the only layer that can identify the active generator without changing provider clients. [Comourat issue #34](https://github.com/anton-pershin/comourat/issues/34) was resolved by [PR #35](https://github.com/anton-pershin/comourat/pull/35), merged at commit `6a33c7116fabecd01460c15e5152bfab01d2cd81`.
 
 Requirements:
 
 - **R1 — Per-seed failure containment:** An ordinary exception that terminates a seed's graph operation, including `requests.exceptions.HTTPError` after Semantic Scholar exhausts its configured retries, must not escape `SeedExpanderCore.expand` and abort the run. The containment boundary must surround graph-operation invocation only. `KeyboardInterrupt`, `SystemExit`, and other `BaseException` subclasses must retain their existing propagation behavior.
 - **R2 — Actionable warning:** Each contained failure must produce one warning that identifies the affected seed by its title, `content_item_id` when available, `arxiv_id`, and `doi`; names the active operation (`forward_citations`, `relevance_search`, or `backward_references`); includes the error; and states that the seed's remaining expansion will be skipped while other seeds continue. Warning level is appropriate because one seed is skipped and the expansion step can still succeed, unlike the whole-source failure logged at error level in spec 41. The warning must not add credentials or credential values.
-- **R3 — Skip only the failed seed:** After a graph operation fails, no later generator may run for that seed. Records already obtained from earlier generators for that seed must not be merged, preserving the existing boundary where all three generators finish before a seed's records are merged. Candidates already merged from earlier seeds must remain, and later seeds must still run. If every seed fails, expansion must return an empty candidate collection.
+- **R3 — Skip only the failed seed:** After a graph operation fails, no later generator may run for that seed. Records already obtained from earlier generators for that seed must not be merged, establishing an explicit all-generators-before-merge boundary so failed-seed partial records are excluded. Candidates already merged from earlier seeds must remain, and later seeds must still run. If every seed fails, expansion must return an empty candidate collection.
 - **R4 — Existing candidate semantics:** Successful seeds must retain the existing generator order, budgets, canonical-identity deduplication, and provenance merging. Per-generator counts must include only records merged from successful seeds. Monitoring must accurately report successful and skipped seed counts in addition to the existing candidate counts.
 - **R5 — Downstream continuation:** Candidates from successful seeds must pass through the existing resolution, influence assessment, seed influence floor, PDF verification, scoring, filtering, and enabled writers without a failure-specific pipeline branch. Existing deduplication, provenance, and writer behavior must remain unchanged.
-- **R6 — Scope and failure boundaries:** Semantic Scholar and other provider clients must retain their current request and bounded-retry policies. This increment adds no configuration, data-model fields, or provider-specific branches. Candidate conversion failures, monitoring failures, seed-resolution failures, downstream processing failures, and writer failures must retain their existing propagation behavior. Other pipelines must remain unchanged.
+- **R6 — Scope and failure boundaries:** Semantic Scholar and other provider clients must retain their current request and bounded-retry policies. This increment adds no configuration, data-model fields, or provider-specific branches. Candidate conversion failures must propagate. Monitoring, seed-resolution, downstream processing, and writer behavior must remain unchanged. Other pipelines must remain unchanged.
 
 Expected behavior variants:
 
-- **B1 — All seeds succeed:** Existing expansion, monitoring, deduplication, provenance, and downstream behavior remain unchanged.
+- **B1 — All seeds succeed:** Existing expansion, deduplication, provenance, and downstream behavior remain unchanged. Monitoring adds an explicit zero skipped-seed count.
 - **B2 — One generator fails for one seed:** The warning names that generator and the seed's available identifiers, no remaining generator runs for that seed, no partial candidates from that seed are returned, and all other seeds are expanded normally.
 - **B3 — An early seed fails:** Its failure does not discard candidates already merged from earlier seeds or prevent later seeds from running.
 - **B4 — Every seed fails:** Expansion returns an empty collection with accurate skipped-seed monitoring, and the existing empty-candidate pipeline path continues.
@@ -81,12 +81,12 @@ flowchart TD
 
 #### 3.3 Todo list
 
-1. [ ] Add spec 47 and record the required Comourat dependency on issue #47.
-2. [ ] Implement and review the Comourat per-seed containment change through its linked pull request; wait for the dependency issue to close through a merge to its default branch.
-3. [ ] Add the Mourat adapter and pipeline regression tests and confirm that they fail against the pre-change Comourat behavior where practical.
-4. [ ] Update the README and documentation tests.
-5. [ ] Run focused tests, both complete suites, and the required quality checks.
-6. [ ] Review the spec against the implementation, commit and push the assigned Mourat branch, and open one draft pull request.
+1. [x] Add spec 47 and record the required Comourat dependency on issue #47.
+2. [x] Implement and review the Comourat per-seed containment change through its linked pull request; wait for the dependency issue to close through a merge to its default branch.
+3. [x] Add Mourat adapter-level and pipeline regression tests and confirm that they fail against the pre-change Comourat behavior.
+4. [x] Update the README and documentation tests.
+5. [x] Run focused tests, both complete suites, and the required quality checks.
+6. [x] Review the spec against the implementation, commit and push the assigned Mourat branch, and open one draft pull request.
 
 #### 3.4 Modification summary
 
@@ -94,8 +94,9 @@ flowchart TD
 |------|--------|
 | `.internal/specs/47-continue-seed-expansion-after-failure-kiss-spec.md` | New: per-seed failure-isolation requirements, tests, selected design, dependency, and implementation plan. |
 | `comourat/collectors/seed_expander.py` in `anton-pershin/comourat` | Modified: contain terminal graph-operation failures per seed, log contextual warnings, skip only the failed seed, and report skip counts. |
-| Comourat seed-expander and Semantic Scholar client tests | Modified: cover each failed operation, retry exhaustion, continuation, logging, candidate semantics, and propagation boundaries. |
-| `tests/test_collectors.py` | Modified: cover Mourat adapter continuation, warnings, monitoring, deduplication, provenance, and empty results with the updated core. |
-| Seed-pipeline script tests | Modified: prove successful-seed candidates reach enabled writers after another seed exhausts Semantic Scholar retries and that unrelated failures retain their policy. |
+| `tests/test_comourat_seed_expander.py` in `anton-pershin/comourat` | New: cover each failed operation, retry exhaustion, continuation, logging, candidate semantics, empty results, and propagation boundaries. |
+| `tests/test_comourat_collectors.py` in `anton-pershin/comourat` | Modified: retain the all-success provenance regression and verify a zero skipped-seed count. |
+| `tests/test_collectors.py` | Modified: cover Mourat adapter continuation, warnings, monitoring, deduplication, and provenance with the updated core. |
+| `tests/test_seed_expansion_failure.py` | New: prove successful-seed candidates reach enabled writers after another seed exhausts Semantic Scholar retries and that the all-seeds-failed empty path continues. |
 | `README.md` | Modified: document per-seed continuation and unchanged bounded retries. |
 | `tests/test_readme.py` | Modified: verify the documented failure-isolation behavior. |
