@@ -120,6 +120,23 @@ def test_newest_pipeline_documents_semantic_scholar_failure_continuation() -> No
     assert "does not change existing entries" in normalized
 
 
+def test_seed_pipeline_documents_per_seed_failure_continuation() -> None:
+    section = _script_section("collect_influential_papers_from_seeds")
+    normalized = " ".join(section.split())
+    for text in (
+        "bounded retry policies",
+        "logs a warning",
+        "available identifiers",
+        "active generator",
+        "discards that seed's partial records",
+        "skips its remaining expansion",
+        "continues with the other seeds",
+        "pipeline and enabled writers",
+        "empty-candidate pipeline path continues",
+    ):
+        assert text in normalized
+
+
 def test_readme_describes_shared_architecture_and_operation() -> None:
     """The README identifies shared modules and basic operating controls."""
     required_text = (
