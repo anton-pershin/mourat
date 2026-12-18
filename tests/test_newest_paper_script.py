@@ -566,9 +566,10 @@ def _run_semantic_scholar_script(
             "++arxiv_html_affiliations.openalex_backoff_seconds=0",
         ],
     )
-    scripted = [
-        json.dumps({"verdicts": [{"id": "paper_0", "relevant": True}]}),
-        json.dumps({"verdicts": [{"id": "paper_0", "score": 88}]}),
+    scripted = [json.dumps({"verdicts": [{"id": "paper_0", "relevant": True}]})]
+    if author_affiliations or openalex_authorships:
+        scripted.append(json.dumps({"verdicts": [{"id": "paper_0", "score": 88}]}))
+    scripted.append(
         json.dumps(
             {
                 "scores": [
@@ -580,8 +581,8 @@ def _run_semantic_scholar_script(
                     }
                 ]
             }
-        ),
-    ]
+        )
+    )
 
     from mourat.database import init_db
 
@@ -738,20 +739,38 @@ def test_semantic_scholar_only_reaches_shared_tail_and_records_ledger(
     conn.close()
 
 
-def test_semantic_scholar_without_affiliations_keeps_unknown_authority_input(
+def test_semantic_scholar_without_affiliations_writes_null_influence(
     tmp_path, monkeypatch
 ):
+    # Spec 49 T6: no authority request, but scoring and both writers continue.
     prompts = []
 
-    _run_semantic_scholar_script(
+    dbfile, output_path, _ = _run_semantic_scholar_script(
         tmp_path,
         monkeypatch,
         author_affiliations=(),
         prompts=prompts,
     )
 
-    assert "\"authors\": ['J. Smith']" in prompts[1]
-    assert '"affiliations": "unknown"' in prompts[1]
+    assert len(prompts) == 2
+    assert all(
+        "Rate each paper's authority influence" not in prompt for prompt in prompts
+    )
+    records = [json.loads(line) for line in output_path.read_text().splitlines()]
+    assert len(records) == 1
+    assert records[0]["influence_score"] is None
+    assert records[0]["relevance_scores"][0]["score"] == 90
+
+    from mourat.database import content_item as ci
+    from mourat.database import init_db
+    from mourat.database.paper_identity import list_semantic_scholar_ledger_ids
+
+    conn = init_db(dbfile)
+    item = ci.get_content_item(conn, "paper_doi-10.1234/journal")
+    assert item is not None
+    assert item["influence_score"] is None
+    assert list_semantic_scholar_ledger_ids(conn) == {"ss-journal"}
+    conn.close()
 
 
 def test_openalex_affiliations_reach_authority_when_semantic_scholar_is_empty(

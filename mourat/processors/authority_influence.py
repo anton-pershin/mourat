@@ -10,6 +10,7 @@ from comourat.influence.authority import (
     AuthorityInfluenceAssessorCore,
     AuthorityResult,
     AuthorityVerdict,
+    _stable_identifier,
 )
 from comourat.models import PaperCandidate, PaperCandidateCollection
 
@@ -37,12 +38,12 @@ def _format_author_details(paper: PaperCandidate) -> str:
 class AuthorityInfluenceAssessor(
     Function[PaperCandidateCollection, PaperCandidateCollection]
 ):
-    """Writes the path's influence_score onto candidates (R4, option (b)).
+    """Write authority influence scores without assessing unknown affiliations.
 
-    Pass-through by count: every candidate is returned with
-    `influence_score` filled (0 when unmeasurable or unassessable). Which
-    measure produced the score is decided per path via the DB writer's
-    `influence_metric_id` ("authority" on this path).
+    Candidates with available affiliations retain the Comourat core behavior,
+    including score 0 after an assessment failure. Candidates with absent or
+    empty affiliation mappings bypass the LLM and retain a null score. Every
+    candidate is returned in its original order.
     """
 
     def __init__(
@@ -68,21 +69,64 @@ class AuthorityInfluenceAssessor(
     def _run(
         self, data: PaperCandidateCollection
     ) -> tuple[PaperCandidateCollection, str]:
-        # Affiliations are a mourat-side in-flight field the neutral comourat
-        # model cannot carry; bridge them to the core by paper index.
+        known_indices = []
+        unknown_indices = []
+        for index, paper in enumerate(data.papers):
+            if getattr(paper, "affiliations", None):
+                known_indices.append(index)
+            else:
+                unknown_indices.append(index)
+
+        # The neutral core sees a compacted collection. Keep the index mapping
+        # so scores, rationales, and monitoring return to the original papers.
+        known_collection = PaperCandidateCollection(
+            papers=[data.papers[index] for index in known_indices]
+        )
         affiliations = {
-            i: affs
-            for i, paper in enumerate(data.papers)
-            if (affs := getattr(paper, "affiliations", None))
+            known_position: getattr(data.papers[original_index], "affiliations")
+            for known_position, original_index in enumerate(known_indices)
         }
-        output, lines, verdicts_by_id = self.core.assess(data, affiliations)
+        _, lines, core_verdicts = self.core.assess(known_collection, affiliations)
+        assessment_lines = {
+            original_index: lines[known_position + 1]
+            for known_position, original_index in enumerate(known_indices)
+        }
+        verdicts_by_index = {
+            known_indices[int(paper_id.removeprefix("paper_"))]: verdict
+            for paper_id, verdict in core_verdicts.items()
+        }
+        failed_indices = [
+            original_index
+            for known_position, original_index in enumerate(known_indices)
+            if f"paper_{known_position}" not in core_verdicts
+        ]
+
         detailed_lines = [lines[0]]
-        for index, paper in enumerate(output.papers):
-            detailed_lines.append(lines[index + 1])
+        for index, paper in enumerate(data.papers):
+            assessment_line = assessment_lines.get(index)
+            if assessment_line is None:
+                paper.influence_score = None
+                assessment_line = (
+                    f"- {_stable_identifier(paper)} | {paper.title} | "
+                    "unassessable: unknown affiliations"
+                )
+            detailed_lines.append(assessment_line)
             detailed_lines.append(_format_author_details(paper))
-            verdict = verdicts_by_id.get(f"paper_{index}")
+            verdict = verdicts_by_index.get(index)
             if verdict is not None:
                 rationale = " ".join((verdict.rationale or "").split())
                 detailed_lines.append(f"  Rationale: {rationale or 'not provided'}")
-        detailed_lines.extend(lines[len(output.papers) + 1 :])
-        return output, "\n".join(detailed_lines)
+
+        detailed_lines.append(
+            f"Papers: {len(data.papers)}, scored: {len(core_verdicts)}, "
+            "zero-scored (unassessable or failed): "
+            f"{len(failed_indices)}"
+        )
+        detailed_lines.append(f"Unknown affiliations: {len(unknown_indices)}")
+        if failed_indices:
+            detailed_lines.append("Zero-scored papers:")
+            detailed_lines.extend(
+                f"- {data.papers[index].title}" for index in failed_indices
+            )
+        detailed_lines.append(lines[-1])
+        return data, "\n".join(detailed_lines)
