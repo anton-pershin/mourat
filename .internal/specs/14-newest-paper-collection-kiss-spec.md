@@ -8,14 +8,15 @@
 
 ## **R3.** New `ArxivHtmlAffiliationFetcher`: for each candidate with an arXiv id, fetches `https://arxiv.org/html/<id>v1` and extracts author -> affiliation pairs from `ltx_role_affiliation` nodes. Papers whose HTML render is missing (HTTP error) or carries zero affiliation nodes get an explicit "affiliations unknown" state passed to the assessor. Fetching is paced and deterministic (no LLM).
 
-## **R4.** New `AuthorityInfluenceAssessor`: a batched LLM classification stage mapping (authors, affiliations) -> a single 0-100 authority influence score per paper, judged against prompt-configured anchors (e.g. "100 = field-leading figure; 50 = active researcher at a reputable group; 0 = no recognisable authors or institutions"). Details:
+## **R4.** New `AuthorityInfluenceAssessor`: a batched LLM classification stage mapping (authors, available affiliations) -> a single 0-100 authority influence score per paper, judged against prompt-configured anchors (e.g. "100 = field-leading figure; 50 = active researcher at a reputable group; 0 = no recognisable authors or institutions"). Details:
 - Batch size configurable (default 20-30), own LLM alias `@authority_llm`.
-- Unmeasurable papers (LLM recognises nobody) score 0 (user ruling 2026-10-04).
-- Verdict failure handling:
+- Unmeasurable papers with available affiliations (LLM recognises nobody) score 0 (user ruling 2026-10-04).
+- Spec 49 refines the unknown-affiliation case: papers whose affiliation mapping is absent or empty are not sent to the LLM and retain a null influence score.
+- Verdict failure handling for papers with available affiliations:
   - (1) transport error on the whole batch, (2) malformed response on the whole batch: bounded retry loop — same batch re-sent up to `request_retries` (default 3) with `request_retry_delay_seconds` (default 2.0) between attempts; after exhaustion every paper in the batch continues with score 0 and a logged warning naming the papers.
   - (3) verdict missing for a paper inside a valid response: one follow-up call containing only the missing papers (same retry loop applies to the follow-up); if that also fails, those papers continue with score 0 and a logged warning.
   - (4) verdict for an id not in the batch: silently discarded.
-- Fail-open overall: a paper never receives a score that removes it from the pipeline; score 0 is stored, never a drop.
+- Fail-open overall: a paper never receives a score that removes it from the pipeline. Assessment failures store score 0; unknown affiliations store null under spec 49. Neither case drops the paper.
 
 ## **R5.** Rewritten `collect_newest_papers.py` pipeline: RSS collector (multiple feeds supported via per-feed group configs) -> relevance triage classifier (R9) -> affiliation fetch -> authority assessor -> `CandidateToResolvedConverter` -> `PaperContentItemScorer` -> `PaperScoreFilter` -> `ContentItemDbWriter` and `JsonlWriter` (independently enabled, pass-through). Research attributes (RQs, TCs, topics, constraints) loaded from the database, never hardcoded. The authority influence score is NOT a filter anywhere — it is stored only. A paper dropped by the triage classifier never receives affiliations, influence scores or relevance scores — it is absent from the run entirely.
 
@@ -39,19 +40,19 @@
 
 **T5 (R3).** Affiliations-unknown variants: (a) HTTP 404 from the HTML render, (b) a render with zero affiliation nodes — both produce the explicit "affiliations unknown" state, not an exception.
 
-**T6 (R4).** `FunctionModel` returns verdicts for all ids; every paper gets its score matched back by id; the number of LLM calls for a collection larger than the batch size asserts batch splitting.
+**T6 (R4).** With available affiliations, `FunctionModel` returns verdicts for all ids; every paper gets its score matched back by id; the number of LLM calls for a collection larger than the batch size asserts batch splitting.
 
-**T7 (R4).** The model fn raises on every call -> after exhausting retries (count and delay asserted with mocked `time.sleep`), all papers in the batch continue with score 0; warnings logged with paper names.
+**T7 (R4).** With available affiliations, the model fn raises on every call -> after exhausting retries (count and delay asserted with mocked `time.sleep`), all papers in the batch continue with score 0; warnings logged with paper names.
 
-**T8 (R4).** The model returns malformed JSON on every attempt -> same give-up behaviour as T7.
+**T8 (R4).** With available affiliations, the model returns malformed JSON on every attempt -> same give-up behaviour as T7.
 
-**T9 (R4).** The response omits one paper's verdict -> one follow-up call containing exactly that paper (call count asserted); the follow-up succeeds -> that paper gets its score; the others are not re-scored.
+**T9 (R4).** With available affiliations, the response omits one paper's verdict -> one follow-up call containing exactly that paper (call count asserted); the follow-up succeeds -> that paper gets its score; the others are not re-scored.
 
-**T10 (R4).** The follow-up also fails -> that paper continues with score 0 + warning; others unaffected.
+**T10 (R4).** With available affiliations, the follow-up also fails -> that paper continues with score 0 + warning; others unaffected.
 
-**T11 (R4).** The response contains a verdict for an id not in the batch -> discarded, no paper affected.
+**T11 (R4).** With available affiliations, the response contains a verdict for an id not in the batch -> discarded, no paper affected.
 
-**T12 (R4).** "LLM recognises nobody" -> score stored as 0 (not None), paper continues.
+**T12 (R4).** With available affiliations, "LLM recognises nobody" -> score stored as 0 (not None), paper continues. Spec 49 separately tests null scores and no LLM request for unknown affiliations.
 
 **T13 (R5).** The config composes the full chain (RSS collector -> triage classifier -> fetcher -> assessor -> converter -> scorer -> filter -> both writers); attributes load from a fixture DB (assert the scorer receives them, not a hardcoded topic string). Mocked components, no network.
 

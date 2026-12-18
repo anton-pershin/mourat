@@ -109,6 +109,9 @@ def test_newest_pipeline_documents_affiliation_fallbacks() -> None:
     assert "OpenAlex" in section
     assert "openalex_enabled" in section
     assert "DOI-only papers retain unknown affiliations" not in section
+    normalized = " ".join(section.split())
+    assert "no authority LLM request" in normalized
+    assert "null influence score" in normalized
 
 
 def test_newest_pipeline_documents_semantic_scholar_failure_continuation() -> None:

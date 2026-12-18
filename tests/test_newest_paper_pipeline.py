@@ -55,6 +55,16 @@ def _make_collection(n=3, with_ids=True) -> PaperCandidateCollection:
     return PaperCandidateCollection(papers=papers)
 
 
+def _make_authority_collection(n=3, with_ids=True) -> PaperCandidateCollection:
+    """Build candidates with usable affiliations for authority-core tests."""
+    collection = _make_collection(n, with_ids=with_ids)
+    for index, paper in enumerate(collection.papers):
+        paper.affiliations = {
+            author: [f"Institution {index}"] for author in paper.authors
+        }
+    return collection
+
+
 def _make_doi_only_semantic_scholar_collection() -> PaperCandidateCollection:
     collection = _make_collection(1, with_ids=False)
     paper = collection.papers[0]
@@ -812,6 +822,144 @@ class TestAuthorityInfluenceAssessor:
             **kwargs,
         )
 
+    @pytest.mark.parametrize("affiliations", [None, {}])
+    def test_unknown_affiliations_return_null_without_llm(self, affiliations):
+        # Spec 49 T1: both paper-level unknown states bypass the authority LLM.
+        def model_fn(messages, agent):
+            raise AssertionError("unknown affiliations must not reach the LLM")
+
+        handler = _make_monitoring_handler()
+        assessor = AuthorityInfluenceAssessor(
+            monitoring_handler=handler,
+            model=FunctionModel(model_fn),
+        )
+        coll = _make_collection(1)
+        coll.papers[0].affiliations = affiliations
+        coll.papers[0].influence_score = 73
+
+        result = assessor(coll, "t")
+
+        assert result.papers[0].influence_score is None
+        report = handler.calls[-1][1]
+        assert (
+            "- 2401.00000 | Paper A | unassessable: unknown affiliations\n"
+            "  Authors: ['Author A']\n"
+            "  Affiliations: unknown"
+        ) in report
+        assert "Rationale:" not in report
+        assert "Zero-scored papers:" not in report
+        assert (
+            "Papers: 1, scored: 0, zero-scored (unassessable or failed): 0"
+        ) in report
+        assert "Unknown affiliations: 1" in report
+
+    def test_mixed_affiliations_preserve_order_scores_and_rationales(self):
+        # Spec 49 T2: core verdicts map back to the original candidate positions.
+        prompts = []
+        scores = {"paper_0": 40, "paper_1": 90}
+        rationales = {"paper_0": "Known A", "paper_1": "Known C"}
+
+        def model_fn(messages, agent):
+            prompt = messages[-1].parts[-1].content
+            prompts.append(prompt)
+            ids = _ids_in_prompt(prompt)
+            return ModelResponse(
+                parts=[
+                    TextPart(
+                        _verdicts_json(
+                            ids,
+                            score=lambda pid: scores.get(pid, 0),
+                            rationale=lambda pid: rationales.get(pid),
+                        )
+                    )
+                ]
+            )
+
+        handler = _make_monitoring_handler()
+        assessor = AuthorityInfluenceAssessor(
+            monitoring_handler=handler,
+            model=FunctionModel(model_fn),
+        )
+        coll = _make_collection(3)
+        coll.papers[0].affiliations = {"Author A": ["Lab A"]}
+        coll.papers[1].affiliations = None
+        coll.papers[2].affiliations = {"Author C": ["Lab C"]}
+
+        result = assessor(coll, "t")
+
+        assert [paper.title for paper in result.papers] == [
+            "Paper A",
+            "Paper B",
+            "Paper C",
+        ]
+        assert [paper.influence_score for paper in result.papers] == [40, None, 90]
+        assert len(prompts) == 1
+        assert "Paper A" in prompts[0]
+        assert "Paper B" not in prompts[0]
+        assert "Paper C" in prompts[0]
+        report = handler.calls[-1][1]
+        assert (
+            "- 2401.00000 | Paper A | score: 40\n"
+            "  Authors: ['Author A']\n"
+            "  Affiliations: Author A: Lab A\n"
+            "  Rationale: Known A\n"
+            "- 2401.00001 | Paper B | unassessable: unknown affiliations\n"
+            "  Authors: ['Author B']\n"
+            "  Affiliations: unknown\n"
+            "- 2401.00002 | Paper C | score: 90\n"
+            "  Authors: ['Author C']\n"
+            "  Affiliations: Author C: Lab C\n"
+            "  Rationale: Known C"
+        ) in report
+        assert "Unknown affiliations: 1" in report
+
+    def test_partial_affiliations_retain_valid_zero_score(self):
+        # Spec 49 T3: author-level unknown values do not hide known institutions.
+        prompts = []
+
+        def model_fn(messages, agent):
+            prompt = messages[-1].parts[-1].content
+            prompts.append(prompt)
+            ids = _ids_in_prompt(prompt)
+            return ModelResponse(parts=[TextPart(_verdicts_json(ids, score=0))])
+
+        assessor = self._assessor(model_fn)
+        coll = _make_collection(1)
+        coll.papers[0].authors = ["Alice", "Bob"]
+        coll.papers[0].affiliations = {
+            "Alice": ["Known Lab"],
+            "Bob": ["unknown"],
+        }
+
+        result = assessor(coll, "t")
+
+        assert result.papers[0].influence_score == 0
+        assert len(prompts) == 1
+        assert "Alice: Known Lab; Bob: unknown" in prompts[0]
+        assert "Papers: 1, scored: 1, zero-scored (unassessable or failed): 0" in (
+            assessor.monitoring_handler.calls[-1][1]
+        )
+
+    def test_all_unknown_affiliations_return_all_papers_without_llm(self):
+        # Spec 49 T4: an entirely unknown collection needs no authority request.
+        def model_fn(messages, agent):
+            raise AssertionError("unknown affiliations must not reach the LLM")
+
+        assessor = self._assessor(model_fn)
+        coll = _make_collection(2)
+        coll.papers[0].affiliations = None
+        coll.papers[1].affiliations = {}
+        coll.papers[0].influence_score = 10
+        coll.papers[1].influence_score = 20
+
+        result = assessor(coll, "t")
+
+        assert [paper.title for paper in result.papers] == ["Paper A", "Paper B"]
+        assert [paper.influence_score for paper in result.papers] == [None, None]
+        report = assessor.monitoring_handler.calls[-1][1]
+        assert report.count("unassessable: unknown affiliations") == 2
+        assert "Unknown affiliations: 2" in report
+
     def test_monitoring_reports_each_assessment_with_stable_identifier(self):
         calls = []
 
@@ -829,7 +977,7 @@ class TestAuthorityInfluenceAssessor:
             monitoring_handler=handler,
             model=FunctionModel(model_fn),
         )
-        coll = _make_collection(2)
+        coll = _make_authority_collection(2)
         coll.papers[0].arxiv_id = "2401.00000"
         coll.papers[1].arxiv_id = None
         coll.papers[1].doi = "10.1234/example"
@@ -865,14 +1013,14 @@ class TestAuthorityInfluenceAssessor:
             monitoring_handler=handler,
             model=FunctionModel(model_fn),
         )
-        coll = _make_collection(2)
+        coll = _make_authority_collection(2)
         coll.papers[0].authors = ["Alice", "Bob"]
         coll.papers[0].affiliations = {
             "Alice": ["Famous ML Lab", "Example University"],
             "Bob": ["Industrial Lab"],
         }
         coll.papers[1].authors = ["Carol"]
-        coll.papers[1].affiliations = None
+        coll.papers[1].affiliations = {"Carol": ["Industrial Lab"]}
 
         assessor(coll, "t")
 
@@ -885,7 +1033,7 @@ class TestAuthorityInfluenceAssessor:
             "  Rationale: Alice is a famous ML researcher.\n"
             "- 2401.00001 | Paper B | score: 85\n"
             "  Authors: ['Carol']\n"
-            "  Affiliations: unknown\n"
+            "  Affiliations: Carol: Industrial Lab\n"
             "  Rationale: This industrial lab is unknown to the professional "
             "community."
         )
@@ -924,7 +1072,7 @@ class TestAuthorityInfluenceAssessor:
             monitoring_handler=handler,
             model=FunctionModel(model_fn),
         )
-        coll = _make_collection(1)
+        coll = _make_authority_collection(1)
         paper = coll.papers[0]
         paper.authors = authors
         paper.author_ids = [None] * len(authors)
@@ -967,7 +1115,7 @@ class TestAuthorityInfluenceAssessor:
             monitoring_handler=handler,
             model=FunctionModel(model_fn),
         )
-        coll = _make_collection(1)
+        coll = _make_authority_collection(1)
         coll.papers[0].authors = []
 
         result = assessor(coll, "t")
@@ -977,7 +1125,7 @@ class TestAuthorityInfluenceAssessor:
         assert (
             "- 2401.00000 | Paper A | score: 35\n"
             "  Authors: []\n"
-            "  Affiliations: unknown\n"
+            "  Affiliations: Author A: Institution 0\n"
             "  Rationale: not provided"
         ) in report
 
@@ -993,9 +1141,9 @@ class TestAuthorityInfluenceAssessor:
             monitoring_handler=handler,
             model=FunctionModel(model_fn),
         )
-        coll = _make_collection(1)
+        coll = _make_authority_collection(1)
         coll.papers[0].authors = ["Alice"]
-        coll.papers[0].affiliations = None
+        coll.papers[0].affiliations = {"Alice": ["Known Lab"]}
 
         assessor(coll, "t")
 
@@ -1003,7 +1151,7 @@ class TestAuthorityInfluenceAssessor:
         assert (
             "- 2401.00000 | Paper A | unassessable: missing verdict\n"
             "  Authors: ['Alice']\n"
-            "  Affiliations: unknown"
+            "  Affiliations: Alice: Known Lab"
         ) in report
         assert "Rationale:" not in report
         assert (
@@ -1020,7 +1168,7 @@ class TestAuthorityInfluenceAssessor:
             monitoring_handler=handler,
             model=FunctionModel(model_fn),
         )
-        coll = _make_collection(2, with_ids=False)
+        coll = _make_authority_collection(2, with_ids=False)
         coll.papers[0].title = "Duplicate title"
         coll.papers[1].title = "Duplicate title"
         coll.papers[0].authors = ["Author One"]
@@ -1058,7 +1206,7 @@ class TestAuthorityInfluenceAssessor:
             model=FunctionModel(model_fn),
             request_retries=1,
         )
-        assessor(_make_collection(2), "t")
+        assessor(_make_authority_collection(2), "t")
         report = handler.calls[-1][1]
 
         assert "2401.00000" in report
@@ -1081,7 +1229,7 @@ class TestAuthorityInfluenceAssessor:
             return ModelResponse(parts=[TextPart(_verdicts_json(ids, score=42))])
 
         assessor = self._assessor(model_fn, batch_size=2)
-        coll = _make_collection(3)
+        coll = _make_authority_collection(3)
         result = assessor(coll, "t")
         assert len(calls) == 2
         assert all(p.influence_score == 42 for p in result.papers)
@@ -1094,7 +1242,7 @@ class TestAuthorityInfluenceAssessor:
 
         assessor = self._assessor(model_fn, request_retries=2)
         with patch("mourat.processors.authority_influence.logger.warning") as warn:
-            result = assessor(_make_collection(3), "t")
+            result = assessor(_make_authority_collection(3), "t")
         assert all(p.influence_score == 0 for p in result.papers)
         assert mock_sleep.call_count == 2
         assert warn.called
@@ -1110,7 +1258,7 @@ class TestAuthorityInfluenceAssessor:
             model=FunctionModel(model_fn),
             request_retries=1,
         )
-        result = assessor(_make_collection(2), "t")
+        result = assessor(_make_authority_collection(2), "t")
         assert all(p.influence_score == 0 for p in result.papers)
         assert "Zero-scored papers" in handler.calls[-1][1]
 
@@ -1130,7 +1278,7 @@ class TestAuthorityInfluenceAssessor:
             return ModelResponse(parts=[TextPart(_verdicts_json(ids, score=77))])
 
         assessor = self._assessor(model_fn, batch_size=25)
-        result = assessor(_make_collection(3), "t")
+        result = assessor(_make_authority_collection(3), "t")
         assert len(calls) == 2  # main batch + one follow-up
         assert len(calls[1]) == 1  # follow-up contains only the missing paper
         assert result.papers[0].influence_score == 50
@@ -1157,7 +1305,7 @@ class TestAuthorityInfluenceAssessor:
             monitoring_handler=handler,
             model=FunctionModel(model_fn),
         )
-        result = assessor(_make_collection(3), "t")
+        result = assessor(_make_authority_collection(3), "t")
         assert result.papers[0].influence_score == 50
         assert result.papers[1].influence_score == 50
         assert result.papers[2].influence_score == 0
@@ -1173,7 +1321,7 @@ class TestAuthorityInfluenceAssessor:
             return ModelResponse(parts=[TextPart(json.dumps({"verdicts": verdicts}))])
 
         assessor = self._assessor(model_fn)
-        result = assessor(_make_collection(2), "t")
+        result = assessor(_make_authority_collection(2), "t")
         assert all(p.influence_score == 30 for p in result.papers)
 
     def test_unmeasurable_scores_zero(self):
@@ -1183,7 +1331,7 @@ class TestAuthorityInfluenceAssessor:
             return ModelResponse(parts=[TextPart(_verdicts_json(ids, score=0))])
 
         assessor = self._assessor(model_fn)
-        result = assessor(_make_collection(2), "t")
+        result = assessor(_make_authority_collection(2), "t")
         for p in result.papers:
             assert p.influence_score == 0
             assert p.influence_score is not None

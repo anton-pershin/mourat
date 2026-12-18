@@ -195,7 +195,9 @@ ledger, identity merging, and persistence.
   institutions and mark authors without data as unknown. Affiliations remain unknown
   only when no enabled source supplies usable data. The authority assessor receives
   the author names and available institutions and gives an LLM-based influence score
-  from 0 to 100.
+  from 0 to 100. When affiliations are unknown, the assessor makes no authority LLM
+  request for the paper and stores a null influence score. The paper still continues
+  through relevance scoring and the enabled writers.
 - The scorer gives a relevance score from 0 to 100 for each configured research
   attribute. Constraints contribute to the filtering score. At least one research
   question, technical challenge, or research topic ID must resolve.
