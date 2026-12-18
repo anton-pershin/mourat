@@ -343,7 +343,7 @@ def collect_newest_papers_main(cfg: DictConfig) -> None:
     )
     candidates = fetcher(candidates, step_id=step_id)
 
-    # Step 4: authority influence (batched LLM, score 0 on failure, R4)
+    # Step 4: authority influence (null for unknown affiliations, 0 on failure)
     step_id = "4"
     authority_llm: Model = hydra.utils.instantiate(cfg.authority_llm)
     assessor = hydra.utils.instantiate(cfg.authority_influence)(

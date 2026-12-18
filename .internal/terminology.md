@@ -20,7 +20,7 @@
 | Relevance | The relation of a content item to a specified research question, technical challenge, research topic, or constraint. |
 | Relevance score | An LLM assessment from 0 to 100 of relevance to one specified research question, technical challenge, research topic, or constraint. |
 | Filtering score | The highest relevance score among the scores selected for filtering. Whether constraint scores contribute depends on the collection workflow configuration. |
-| Influence score | An assessment from 0 to 100 of a content item's impact or authority, using the method configured for its collection workflow. |
+| Influence score | An assessment from 0 to 100 of a content item's impact or authority, using the method configured for its collection workflow. Authority influence is null when affiliations are unknown. |
 | Reference level | A configured raw post score used to normalize influence. Reddit uses a separate reference for each subreddit; Hacker News uses one global reference. |
 | Paper candidate | A paper proposed by a collector or discovery step, before conversion to the resolved-paper representation. |
 | Resolved paper | A paper in the common representation used for relevance scoring and output, with metadata obtained from a provider or converted from an arXiv candidate. |
@@ -34,7 +34,7 @@
 | Semantic Scholar publication window | An inclusive range of bibliographic publication dates used for Semantic Scholar collection. It is not an ingestion-date range and has no arXiv announce-type equivalent. |
 | Relevance triage | A preliminary boolean assessment of whether a paper is plausibly relevant to at least one specified research question, technical challenge, or research topic. Constraints are excluded. |
 | Author affiliation | An institution associated with an author, obtained from arXiv HTML, Semantic Scholar author data, or OpenAlex paper metadata. DOI-only papers use Semantic Scholar before the optional OpenAlex fallback. Missing data remains unknown when no enabled source supplies usable data. |
-| Authority influence | An LLM assessment of author and institution authority, recorded as the paper's influence score. |
+| Authority influence | An LLM assessment of author and institution authority, recorded as the paper's influence score. The score is null without an LLM assessment when affiliations are unknown. |
 | Canonical paper identity | The normalized arXiv identifier, or the normalized DOI when no arXiv identifier is available, used to deduplicate a paper across sources and runs. |
 | Collection ledger | The SQLite record of Semantic Scholar provider paper IDs that completed a newest-paper run. It prevents repeated processing during overlapping collection windows. |
 
