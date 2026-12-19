@@ -126,6 +126,54 @@ AFFIL_HTML = """
 
 NO_AFFIL_HTML = "<html><body>No affiliation markup here</body></html>"
 
+UNMARKED_FRONTMATTER_HTML = """
+<article class="ltx_document">
+<div class="ltx_authors">
+<span class="ltx_creator ltx_role_author"><span class="ltx_personname">Alice Smith</span></span>
+<span class="ltx_creator ltx_role_author"><span class="ltx_personname">Bob Jones</span>
+<span class="ltx_note ltx_note_frontmatter ltx_role_thanks"><span class="ltx_note_content">
+<span class="ltx_note_type">thanks: </span>Corresponding author.
+</span></span></span>
+</div>
+<div class="ltx_abstract">Abstract</div>
+<div class="ltx_para ltx_noindent ltx_align_center"><p class="ltx_p">
+Shared Research Laboratory<br class="ltx_break"/>University of Integration
+</p></div>
+<div class="ltx_para ltx_align_center"><p class="ltx_p">
+<span class="ltx_text ltx_font_typewriter">alice@example.org</span>
+<span class="ltx_text ltx_font_typewriter">bob@example.org</span>
+</p></div>
+<section class="ltx_section"><p class="ltx_p ltx_align_center">
+Body University must not be extracted.
+</p></section>
+</article>
+"""
+
+STANDALONE_TABLE_HTML = """
+<article class="ltx_document">
+<div class="ltx_abstract">Abstract</div>
+<div class="ltx_para"><table class="ltx_tabular"><tbody class="ltx_tbody">
+<tr class="ltx_tr">
+<td class="ltx_td"><span class="ltx_text ltx_font_bold">Alice Smith</span></td>
+<td class="ltx_td"><span class="ltx_text ltx_font_bold">Bob Jones</span></td>
+</tr>
+<tr class="ltx_tr">
+<td class="ltx_td">Department of Integration</td>
+<td class="ltx_td">Department of Integration</td>
+</tr>
+<tr class="ltx_tr">
+<td class="ltx_td">University of Examples</td>
+<td class="ltx_td">University of Examples</td>
+</tr>
+<tr class="ltx_tr">
+<td class="ltx_td"><span class="ltx_font_typewriter">alice@example.org</span></td>
+<td class="ltx_td"><span class="ltx_font_typewriter">bob@example.org</span></td>
+</tr>
+</tbody></table></div>
+<section class="ltx_section">Body</section>
+</article>
+"""
+
 
 class TestExtractAffiliations:
     def test_maps_authors_to_affiliations(self):
@@ -185,6 +233,67 @@ class TestArxivHtmlAffiliationFetcher:
             "Alice Smith": ["University of Somewhere"],
             "Bob Jones": ["Famous Lab", "Other Institute"],
         }
+
+    def test_unmarked_frontmatter_affiliations_use_candidate_authors(self):
+        # Spec 51 T6: the real Comourat core applies Option B through the adapter.
+        url = "https://arxiv.org/html/2401.00000v1"
+        fetcher = self._fetcher({url: UNMARKED_FRONTMATTER_HTML})
+        coll = _make_collection(1)
+        coll.papers[0].authors = ["Alice Smith", "Bob Jones"]
+
+        result = fetcher(coll, "t")
+
+        expected = ["Shared Research Laboratory", "University of Integration"]
+        assert result.papers[0].affiliations == {
+            "Alice Smith": expected,
+            "Bob Jones": expected,
+        }
+        assert "Body University" not in repr(result.papers[0].affiliations)
+        assert "Corresponding author" not in repr(result.papers[0].affiliations)
+
+    def test_standalone_table_affiliations_reach_authority(self):
+        # Spec 51 T6: explicit table columns feed the existing authority bridge.
+        url = "https://arxiv.org/html/2401.00000v1"
+        fetcher = self._fetcher({url: STANDALONE_TABLE_HTML})
+        coll = _make_collection(1)
+        coll.papers[0].authors = ["Alice Smith", "Bob Jones"]
+        fetched = fetcher(coll, "t")
+        expected = ["Department of Integration", "University of Examples"]
+        assert fetched.papers[0].affiliations == {
+            "Alice Smith": expected,
+            "Bob Jones": expected,
+        }
+
+        prompts = []
+
+        def model_fn(messages, agent):
+            prompt = messages[-1].parts[-1].content
+            prompts.append(prompt)
+            return ModelResponse(
+                parts=[
+                    TextPart(
+                        _verdicts_json(
+                            _ids_in_prompt(prompt),
+                            score=77,
+                            rationale="Known institutions",
+                        )
+                    )
+                ]
+            )
+
+        assessor = AuthorityInfluenceAssessor(
+            monitoring_handler=_make_monitoring_handler(),
+            model=FunctionModel(model_fn),
+        )
+        result = assessor(fetched, "t")
+
+        assert result.papers[0].influence_score == 77
+        assert len(prompts) == 1
+        assert (
+            "Alice Smith: Department of Integration, University of Examples; "
+            "Bob Jones: Department of Integration, University of Examples"
+        ) in prompts[0]
+        assert '"affiliations": "unknown"' not in prompts[0]
 
     def test_404_gives_unknown_not_exception(self):
         # T5a
