@@ -20,13 +20,14 @@ Origin: [Mourat issue #51](https://github.com/anton-pershin/mourat/issues/51).
 
 The current Comourat parser supports inline `ltx_role_affiliation` spans, numbered `ltx_role_footnotetext` notes, and tables inside `ltx_personname`. Seven approved examples expose affiliations in other frontmatter layouts. The parser returns empty mappings for these examples, and the existing fetcher correctly converts them to unknown affiliations.
 
-The specification candidate is `.internal/specs/51-arxiv-html-frontmatter-affiliations-kiss-spec.md`. Implementation requires a Comourat dependency before Mourat integration.
+The implementation contract is `.internal/specs/51-arxiv-html-frontmatter-affiliations-kiss-spec.md`. Comourat [issue #38](https://github.com/anton-pershin/comourat/issues/38) closed through [PR #39](https://github.com/anton-pershin/comourat/pull/39), merged at `040b73511195474c10c232bcda5290feabf3f783`. Mourat's existing adapter passes candidate names to the merged parser. Two new integration tests verify Option B and the standalone-table authority bridge. The Mourat pull request is pending.
 
 ### Contexts
 
 | ID | Solution implementation | Validation setup | Runtime and environment | Baseline |
 |----|-------------------------|------------------|-------------------------|----------|
 | C1 | Mourat `4306a87`; installed Comourat `6a33c7116fabecd01460c15e5152bfab01d2cd81`; parser byte-identical to Comourat HEAD `04a669c75f5ed25da68056cf326dae19bb19999e` | Focused Mourat tests and direct extraction from live arXiv v1 HTML | Python 3.12.13 on Linux; 2026-12-18 | 24 focused Mourat tests passed; all seven reported failures reproduced |
+| C2 | Mourat spec commit `d0398de` plus integration tests; Comourat merge commit `040b73511195474c10c232bcda5290feabf3f783` loaded through `PYTHONPATH` | Complete offline suites, focused quality checks, package wheel builds, and supplemental live extraction | Python 3.12.13 on Linux; 2026-12-19 | 548 Mourat and 713 Comourat tests passed; all seven live mappings matched exactly |
 
 ### Current understanding
 
@@ -41,8 +42,8 @@ The specification candidate is `.internal/specs/51-arxiv-html-frontmatter-affili
 
 #### Tentative or unresolved
 
-- No requirement question remains. The Comourat implementation and merged revision are pending.
-- The implementation must confirm that frontmatter scoping and text cleaning reject correspondence-only notes, email-only blocks, unrelated notes, and body text.
+- No requirement or dependency gap remains. The merged Comourat implementation satisfies all seven exact behavior variants.
+- Mourat CI and independent PR review remain pending.
 
 ### Experiments and decisions
 
@@ -53,12 +54,15 @@ The specification candidate is `.internal/specs/51-arxiv-html-frontmatter-affili
 | E3 | Check known-good behavior | C1 | Exact mappings remained intact for `2611.27741`, `2611.27712`, `2611.27100`, `2611.27092`, and `2611.27500`. | Retain these as exact offline regression fixtures. |
 | E4 | Determine whether clean names are available | C1 | The arXiv Atom API returned complete clean author lists for all seven examples. | Pass existing candidate names to the internal parser. Do not use name-to-email heuristics. |
 | E5 | Choose behavior for unlinked institutions | C1 | The HTML does not encode exact author links for some pages. The maintainer selected Option B. [Decision](https://github.com/anton-pershin/mourat/issues/51#issuecomment-7844962999) | Share unmarked-frontmatter institutions across all candidate authors only when explicit extraction is empty. Preserve explicit mappings and public contracts. |
+| E6 | Verify the merged dependency through Mourat | C2 | Two new tests failed against the old parser and passed against `040b735`. The newest-paper test file passed all 57 tests. [Comourat PR #39](https://github.com/anton-pershin/comourat/pull/39) | Keep the existing Mourat adapter and authority assessor unchanged. Add only integration regression tests. |
+| E7 | Verify the complete implementation | C2 | 548 Mourat and 713 Comourat offline tests passed. Both wheels built. All seven live mappings matched the approved exact results. Focused touched-file checks passed; full quality runs also identified unchanged base findings recorded in spec 51. | Proceed to the Mourat draft PR and required CI. Do not modify unrelated files to suppress existing findings. |
 
 ### Next candidates
 
-- [ ] Implement and merge the Comourat parser dependency with all controlled fixtures.
-- [ ] Integrate the merged Comourat revision into Mourat and verify the authority-assessment bridge.
-- [ ] Run complete offline checks in both repositories and record final evidence.
+- [x] Implement and merge the Comourat parser dependency with all controlled fixtures.
+- [x] Integrate the merged Comourat revision into Mourat and verify the authority-assessment bridge.
+- [x] Run complete offline checks in both repositories and record final evidence.
+- [ ] Complete Mourat CI and independent PR review.
 - [ ] Close this investigation after the accepted implementation is integrated into Mourat's default branch and the objective is verified.
 
 ### Linked specs

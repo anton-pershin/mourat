@@ -40,7 +40,7 @@ Expected behavior variants:
 #### 3.1 Implementation repos
 
 - `anton-pershin/mourat`: management repository; specification, investigation, integration tests, and final review evidence.
-- `anton-pershin/comourat`: implementation repository for parser changes, controlled fixtures, and its own KISS specification. The dependency must merge into Comourat's default branch before Mourat integration resumes. Record the dependency issue and merged commit here during execution.
+- `anton-pershin/comourat`: implementation repository for parser changes, controlled fixtures, and its own KISS specification. [Dependency issue #38](https://github.com/anton-pershin/comourat/issues/38) closed through [PR #39](https://github.com/anton-pershin/comourat/pull/39), merged into the default branch at commit `040b73511195474c10c232bcda5290feabf3f783`. Mourat integration uses that exact commit.
 
 #### 3.2 High-level design
 
@@ -90,21 +90,30 @@ Comourat owns all HTML parsing. Mourat keeps its thin Function adapter and typed
 
 1. [x] Complete the investigation and obtain the Option B decision.
 2. [x] Create the Mourat KISS specification and durable investigation record.
-3. [ ] Request the Comourat dependency and record its issue.
-4. [ ] Implement the Comourat specification with test-driven development and merge its linked PR.
-5. [ ] Record the merged Comourat commit and integrate it into the Mourat test environment.
-6. [ ] Add Mourat integration and authority-input tests.
-7. [ ] Run both repositories' complete offline checks and update the specification and investigation evidence.
+3. [x] Request the Comourat dependency and record its issue.
+4. [x] Implement the Comourat specification with test-driven development and merge its linked PR.
+5. [x] Record the merged Comourat commit and integrate it into the Mourat test environment.
+6. [x] Add Mourat integration and authority-input tests.
+7. [x] Run both repositories' complete offline checks and update the specification and investigation evidence.
 8. [ ] Push the Mourat implementation, open a draft PR, wait for CI on the exact head, and mark it ready only after all required checks pass.
 
-#### 3.4 Modification summary
+#### 3.4 Implementation evidence
+
+- The two new Mourat integration tests failed against the old installed parser: both returned `affiliations=None`. Against merged Comourat commit `040b73511195474c10c232bcda5290feabf3f783`, both pass. The complete `test_newest_paper_pipeline.py` file passes **57 tests**.
+- The complete offline suites pass **548 Mourat tests** and **713 Comourat tests**. No automated test uses live network access.
+- A supplemental live diagnostic at the merged Comourat commit matched every exact approved mapping for all seven examples, including the 10,338,495-byte `2612.29390` response.
+- Comourat Black and isort checks pass on all 59 Python files, mypy passes on 33 source files, and its wheel builds. Its reviewed head `d7475f140bab79c651cc3719ef7102552eb8c631` passed required CI before merge. Local Pylint 4.0.9 reports six unchanged OpenAlex `no-member` findings outside this change; the independent clean-environment review reported Pylint 10.00/10.
+- Mourat Black passes for `mourat` and the touched test file (65 files). The touched test also passes isort and errors-only Pylint. The affected affiliation and authority source files pass mypy. Both package wheels build.
+- Full Mourat Black, isort, Pylint, and mypy runs report only findings in unchanged base content. Black names `tests/test_classifiers.py` and `tests/test_semantic_scholar_client.py`; other findings are in existing production and test files outside this issue. The repository CI marks lint and type checks non-blocking. No unrelated file was changed to suppress these findings.
+
+#### 3.5 Modification summary
 
 | File | Action |
 |------|--------|
 | `.internal/investigations/arxiv-html-affiliations.md` | New: durable investigation context, experiments, decision, and implementation links. |
 | `.internal/specs/51-arxiv-html-frontmatter-affiliations-kiss-spec.md` | New: requirements, exact behavior, test plan, dependency boundary, and implementation evidence. |
 | `tests/test_newest_paper_pipeline.py` | Modified after dependency merge: real-core adapter integration and authority-input coverage. |
-| `tests/test_newest_paper_script.py` | Modified only if needed for the end-to-end authority bridge; otherwise unchanged. |
+| `tests/test_newest_paper_script.py` | Unchanged: the real-core adapter and authority bridge are covered in `test_newest_paper_pipeline.py`; existing script coverage remains sufficient. |
 | `comourat/collectors/arxiv_html_affiliations.py` in Comourat | Modified in the dependency: candidate-anchored standalone and Option B extraction with explicit precedence. |
 | `tests/test_comourat_arxiv_html_affiliations.py` in Comourat | Modified in the dependency: seven new controlled layouts, regression, precedence, and negative controls. |
 | Comourat KISS spec and investigation | Added or updated in the dependency according to its SDD workflow. |
