@@ -12,24 +12,28 @@ def create_connection(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_content_item_inserted_at(conn: sqlite3.Connection) -> None:
+    """Add the insertion-time column before indexes that reference it."""
+    columns = conn.execute("PRAGMA table_info(content_items)").fetchall()
+    if columns and not any(column[1] == "inserted_at" for column in columns):
+        conn.execute("ALTER TABLE content_items ADD COLUMN inserted_at TEXT")
+
+
 def apply_schema(conn: sqlite3.Connection) -> None:
-    """Apply the database schema from schema.sql. Idempotent — skips existing tables."""
+    """Apply the schema and upgrade existing tables without replacing their rows."""
+    _ensure_content_item_inserted_at(conn)
     schema_path = Path(__file__).parent / "schema.sql"
     sql = schema_path.read_text(encoding="utf-8")
     conn.executescript(sql)
     conn.commit()
-    # Triggers need separate handling since SQLite <3.37 lacks IF NOT EXISTS
-    for trigger_name, trigger_sql in _FTS5_TRIGGERS.items():
-        existing = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='trigger' AND name=?",
-            (trigger_name,),
-        ).fetchone()
-        if existing is None:
-            conn.executescript(trigger_sql)
+    # Replace trigger definitions so existing databases receive current behavior.
+    for trigger_name, trigger_sql in _TRIGGERS.items():
+        conn.execute(f"DROP TRIGGER IF EXISTS {trigger_name}")
+        conn.executescript(trigger_sql)
     conn.commit()
 
 
-_FTS5_TRIGGERS = {
+_TRIGGERS = {
     "content_items_ai": """
         CREATE TRIGGER content_items_ai AFTER INSERT ON content_items BEGIN
             INSERT INTO content_items_fts(rowid, name, description)
@@ -43,11 +47,21 @@ _FTS5_TRIGGERS = {
         END;
     """,
     "content_items_au": """
-        CREATE TRIGGER content_items_au AFTER UPDATE ON content_items BEGIN
+        CREATE TRIGGER content_items_au
+        AFTER UPDATE OF name, description ON content_items BEGIN
             INSERT INTO content_items_fts(content_items_fts, rowid, name, description)
             VALUES ('delete', OLD.rowid, OLD.name, OLD.description);
             INSERT INTO content_items_fts(rowid, name, description)
             VALUES (NEW.rowid, NEW.name, NEW.description);
+        END;
+    """,
+    "content_items_set_inserted_at": """
+        CREATE TRIGGER content_items_set_inserted_at
+        AFTER INSERT ON content_items
+        FOR EACH ROW WHEN NEW.inserted_at IS NULL BEGIN
+            UPDATE content_items
+            SET inserted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+            WHERE rowid = NEW.rowid;
         END;
     """,
 }

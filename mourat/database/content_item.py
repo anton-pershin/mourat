@@ -2,9 +2,28 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
+from datetime import datetime
 
 # -- Content items --
+
+_INSERTION_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_INSERTION_TIME_SHAPE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+def _validate_insertion_time_bound(value: str, parameter: str) -> None:
+    """Require the exact storage shape and a real UTC date and time."""
+    message = (
+        f"{parameter} must use YYYY-MM-DDTHH:MM:SSZ "
+        "and contain a valid UTC date and time"
+    )
+    if not isinstance(value, str) or _INSERTION_TIME_SHAPE.fullmatch(value) is None:
+        raise ValueError(message)
+    try:
+        datetime.strptime(value, _INSERTION_TIME_FORMAT)
+    except ValueError as error:
+        raise ValueError(message) from error
 
 
 def create_content_item(
@@ -91,8 +110,32 @@ def delete_content_item(conn: sqlite3.Connection, id: str) -> None:
     conn.commit()
 
 
-def list_content_items(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute("SELECT * FROM content_items ORDER BY id").fetchall()
+def list_content_items(
+    conn: sqlite3.Connection,
+    inserted_since: str | None = None,
+    inserted_until: str | None = None,
+) -> list[dict]:
+    """List items in an inclusive insertion-time window, ordered by id.
+
+    Bounds use the storage format YYYY-MM-DDTHH:MM:SSZ. Rows with an unknown
+    insertion time are returned only when neither bound is supplied. A malformed
+    bound raises ValueError before a query runs.
+    """
+    sql = "SELECT * FROM content_items"
+    predicates = []
+    params = []
+    if inserted_since is not None:
+        _validate_insertion_time_bound(inserted_since, "inserted_since")
+        predicates.append("inserted_at >= ?")
+        params.append(inserted_since)
+    if inserted_until is not None:
+        _validate_insertion_time_bound(inserted_until, "inserted_until")
+        predicates.append("inserted_at <= ?")
+        params.append(inserted_until)
+    if predicates:
+        sql += " WHERE " + " AND ".join(predicates)
+    sql += " ORDER BY id"
+    rows = conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
 
 
