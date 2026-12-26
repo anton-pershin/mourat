@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import tempfile
+from datetime import datetime
 
 import pytest
 
@@ -203,6 +204,146 @@ class TestContentItem:
         result = ci.get_content_item(conn, "item1")
         assert result["name"] == "Test Paper"
         assert result["influence_score"] == 50
+
+    def test_insertion_time_is_automatic_and_stable(self, conn):
+        ci.create_source_type(conn, "paper", "Paper")
+        ci.create_platform(conn, "arxiv", "Arxiv")
+        ci.create_influence_metric(conn, "citations", "Citations")
+        ci.create_content_item(
+            conn,
+            "item1",
+            "Test Paper",
+            source_type_id="paper",
+            platform_id="arxiv",
+            influence_metric_id="citations",
+        )
+
+        original = ci.get_content_item(conn, "item1")["inserted_at"]
+        assert datetime.strptime(original, "%Y-%m-%dT%H:%M:%SZ")
+
+        ci.update_content_item(
+            conn,
+            "item1",
+            name="Updated Paper",
+            influence_score=50,
+        )
+        updated = ci.get_content_item(conn, "item1")
+        assert updated["inserted_at"] == original
+
+    def test_list_content_items_filters_by_insertion_time(self, conn):
+        ci.create_source_type(conn, "paper", "Paper")
+        ci.create_platform(conn, "arxiv", "Arxiv")
+        ci.create_influence_metric(conn, "citations", "Citations")
+        timestamps = {
+            "a-old": "2026-01-01T00:00:00Z",
+            "b-boundary": "2026-01-02T00:00:00Z",
+            "c-new": "2026-01-03T00:00:00Z",
+            "d-legacy": None,
+        }
+        for item_id, inserted_at in timestamps.items():
+            ci.create_content_item(
+                conn,
+                item_id,
+                item_id,
+                source_type_id="paper",
+                platform_id="arxiv",
+                influence_metric_id="citations",
+            )
+            conn.execute(
+                "UPDATE content_items SET inserted_at = ? WHERE id = ?",
+                (inserted_at, item_id),
+            )
+        conn.commit()
+
+        assert [item["id"] for item in ci.list_content_items(conn)] == list(timestamps)
+
+        cases = [
+            (
+                {"inserted_since": "2026-01-02T00:00:00Z"},
+                ["b-boundary", "c-new"],
+            ),
+            (
+                {"inserted_until": "2026-01-02T00:00:00Z"},
+                ["a-old", "b-boundary"],
+            ),
+            (
+                {
+                    "inserted_since": "2026-01-02T00:00:00Z",
+                    "inserted_until": "2026-01-03T00:00:00Z",
+                },
+                ["b-boundary", "c-new"],
+            ),
+            (
+                {
+                    "inserted_since": "2026-01-02T00:00:00Z",
+                    "inserted_until": "2026-01-02T00:00:00Z",
+                },
+                ["b-boundary"],
+            ),
+            (
+                {
+                    "inserted_since": "2026-01-04T00:00:00Z",
+                    "inserted_until": "2026-01-05T00:00:00Z",
+                },
+                [],
+            ),
+        ]
+        for bounds, expected_ids in cases:
+            results = ci.list_content_items(conn, **bounds)
+            assert [item["id"] for item in results] == expected_ids
+
+    def test_apply_schema_upgrades_legacy_insertion_time(self, conn):
+        ci.create_source_type(conn, "paper", "Paper")
+        ci.create_platform(conn, "arxiv", "Arxiv")
+        ci.create_influence_metric(conn, "citations", "Citations")
+        ci.create_content_item(
+            conn,
+            "legacy",
+            "Legacy alpha",
+            source_type_id="paper",
+            platform_id="arxiv",
+            influence_metric_id="citations",
+        )
+
+        # Recreate the pre-upgrade table and broad FTS update trigger.
+        conn.execute("DROP TRIGGER content_items_set_inserted_at")
+        conn.execute("DROP INDEX idx_content_items_inserted_at")
+        conn.execute("ALTER TABLE content_items DROP COLUMN inserted_at")
+        conn.execute("DROP TRIGGER content_items_au")
+        conn.executescript("""
+            CREATE TRIGGER content_items_au AFTER UPDATE ON content_items BEGIN
+                INSERT INTO content_items_fts(
+                    content_items_fts, rowid, name, description
+                ) VALUES ('delete', OLD.rowid, OLD.name, OLD.description);
+                INSERT INTO content_items_fts(rowid, name, description)
+                VALUES (NEW.rowid, NEW.name, NEW.description);
+            END;
+            """)
+
+        apply_schema(conn)
+        apply_schema(conn)
+
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(content_items)")}
+        assert "inserted_at" in columns
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(content_items)")}
+        assert "idx_content_items_inserted_at" in indexes
+        assert ci.get_content_item(conn, "legacy")["inserted_at"] is None
+
+        ci.create_content_item(
+            conn,
+            "new",
+            "New beta",
+            source_type_id="paper",
+            platform_id="arxiv",
+            influence_metric_id="citations",
+        )
+        inserted_at = ci.get_content_item(conn, "new")["inserted_at"]
+        assert datetime.strptime(inserted_at, "%Y-%m-%dT%H:%M:%SZ")
+        assert qe.search_by_keywords(conn, "beta")[0]["id"] == "new"
+
+        ci.update_content_item(conn, "legacy", name="Legacy gamma")
+        assert qe.search_by_keywords(conn, "gamma")[0]["id"] == "legacy"
+        assert ci.get_content_item(conn, "legacy")["inserted_at"] is None
 
     def test_relevance_scores(self, conn):
         ci.create_source_type(conn, "paper", "Paper")

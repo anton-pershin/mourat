@@ -91,8 +91,29 @@ def delete_content_item(conn: sqlite3.Connection, id: str) -> None:
     conn.commit()
 
 
-def list_content_items(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute("SELECT * FROM content_items ORDER BY id").fetchall()
+def list_content_items(
+    conn: sqlite3.Connection,
+    inserted_since: str | None = None,
+    inserted_until: str | None = None,
+) -> list[dict]:
+    """List items in an inclusive insertion-time window, ordered by id.
+
+    Bounds use the storage format YYYY-MM-DDTHH:MM:SSZ. Rows with an unknown
+    insertion time are returned only when neither bound is supplied.
+    """
+    sql = "SELECT * FROM content_items"
+    predicates = []
+    params = []
+    if inserted_since is not None:
+        predicates.append("inserted_at >= ?")
+        params.append(inserted_since)
+    if inserted_until is not None:
+        predicates.append("inserted_at <= ?")
+        params.append(inserted_until)
+    if predicates:
+        sql += " WHERE " + " AND ".join(predicates)
+    sql += " ORDER BY id"
+    rows = conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]
 
 

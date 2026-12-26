@@ -155,10 +155,14 @@ CREATE TABLE IF NOT EXISTS content_items (
     authors TEXT,
     influence_score INTEGER CHECK (influence_score BETWEEN 0 AND 100),
     influence_metric_id TEXT NOT NULL,
+    inserted_at TEXT,
     FOREIGN KEY (source_type_id) REFERENCES source_types(id),
     FOREIGN KEY (platform_id) REFERENCES platforms(id),
     FOREIGN KEY (influence_metric_id) REFERENCES influence_metrics(id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_content_items_inserted_at
+    ON content_items(inserted_at);
 
 -- Canonical paper aliases and newest-paper collection ledger
 CREATE TABLE IF NOT EXISTS paper_identities (
