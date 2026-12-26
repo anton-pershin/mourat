@@ -8,14 +8,16 @@ hydra_root: ${user_settings.hydra_root}
 hydra_dir: ${user_settings.hydra_dir}
 db_path: ${user_settings.db_path}
 
-# Query configuration. Null query_type selects a query from the arguments below.
-# Explicit types: keywords | research_question | technical_challenge |
-# research_topic | influence_score
-query_type: null
+# Optional filters. Different filter kinds combine with AND.
+# IDs within each research-attribute list combine with OR.
 keyword_query: ""
-research_question_id: ""
-technical_challenge_id: ""
-research_topic_id: ""
-min_influence_score: 0
-max_influence_score: 100
-min_relevance_score:
+research_question_ids: []
+technical_challenge_ids: []
+constraint_ids: []
+research_topic_ids: []
+min_influence_score: null
+max_influence_score: null
+min_relevance_score: null
+# Inclusive UTC bounds in YYYY-MM-DDTHH:MM:SSZ format.
+inserted_since: null
+inserted_until: null

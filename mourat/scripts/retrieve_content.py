@@ -8,13 +8,7 @@ from omegaconf import DictConfig
 from rich.table import Table
 
 from mourat.database import create_connection
-from mourat.database.query_engine import (
-    search_by_influence_score,
-    search_by_keywords,
-    search_by_research_question,
-    search_by_research_topic,
-    search_by_technical_challenge,
-)
+from mourat.database.query_engine import search_content_items
 from mourat.utils.common import get_config_path
 from mourat.utils.console import console
 
@@ -22,64 +16,22 @@ logger = logging.getLogger("mourat")
 
 CONFIG_NAME = "config_retrieve_content"
 
-_QUERY_ARGUMENTS = (
-    ("keyword_query", "keywords"),
-    ("research_question_id", "research_question"),
-    ("technical_challenge_id", "technical_challenge"),
-    ("research_topic_id", "research_topic"),
-)
-
-
-def _resolve_query_type(cfg):
-    """Resolve an omitted query type from the populated query arguments."""
-    query_type = cfg.get("query_type")
-    if query_type:
-        return query_type
-
-    for argument, candidate in _QUERY_ARGUMENTS:
-        value = cfg.get(argument)
-        if value is not None and str(value).strip():
-            return candidate
-    return "keywords"
-
 
 def run_query(conn, cfg):
-    """Execute the configured query and display results."""
-    query_type = _resolve_query_type(cfg)
-
-    if query_type == "keywords":
-        results = search_by_keywords(
-            conn,
-            cfg.keyword_query,
-            min_relevance=cfg.get("min_relevance_score"),
-        )
-    elif query_type == "research_question":
-        results = search_by_research_question(
-            conn,
-            cfg.research_question_id,
-            min_score=cfg.get("min_relevance_score"),
-        )
-    elif query_type == "technical_challenge":
-        results = search_by_technical_challenge(
-            conn,
-            cfg.technical_challenge_id,
-            min_score=cfg.get("min_relevance_score"),
-        )
-    elif query_type == "research_topic":
-        results = search_by_research_topic(
-            conn,
-            cfg.research_topic_id,
-            min_score=cfg.get("min_relevance_score"),
-        )
-    elif query_type == "influence_score":
-        results = search_by_influence_score(
-            conn,
-            cfg.min_influence_score,
-            max_score=cfg.get("max_influence_score", 100),
-        )
-    else:
-        logger.error("Unknown query type: %s", query_type)
-        return
+    """Execute all configured search filters and display results."""
+    results = search_content_items(
+        conn,
+        keyword_query=cfg.get("keyword_query"),
+        technical_challenge_ids=cfg.get("technical_challenge_ids"),
+        constraint_ids=cfg.get("constraint_ids"),
+        research_topic_ids=cfg.get("research_topic_ids"),
+        research_question_ids=cfg.get("research_question_ids"),
+        min_influence_score=cfg.get("min_influence_score"),
+        max_influence_score=cfg.get("max_influence_score"),
+        min_relevance_score=cfg.get("min_relevance_score"),
+        inserted_since=cfg.get("inserted_since"),
+        inserted_until=cfg.get("inserted_until"),
+    )
 
     if not results:
         console.print("No content items found.")

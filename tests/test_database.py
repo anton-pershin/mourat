@@ -562,6 +562,10 @@ class TestItemConstraints:
         results = qe.search_by_constraint(conn, "c1", min_score=30)
         assert len(results) == 1
         assert results[0]["id"] == "item1"
-        assert results[0]["relevance_score"] == 40
+        assert "relevance_score" not in results[0]
+        content_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(content_items)")
+        }
+        assert set(results[0]) == content_columns
         # Below threshold: excluded
         assert qe.search_by_constraint(conn, "c1", min_score=50) == []

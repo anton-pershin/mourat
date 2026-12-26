@@ -340,44 +340,38 @@ influence, fetching, summarization, scoring, and writers.
 Runs a read-only SQLite query and prints a Rich table of item IDs, names, influence
 scores, and URLs. It does not run an LLM or a collection pipeline.
 
-**Configuration:** `config/config_retrieve_content.yaml` supplies the database path,
-query type, query arguments, and optional score limits.
+**Configuration:** `config/config_retrieve_content.yaml` supplies the database path and
+optional filters. The default configuration applies no filters and returns every stored
+item in content-item ID order, including items with unknown influence or insertion time.
 
-The supported explicit query types and their main arguments are:
+The supported filters are:
 
-| `query_type` | Main argument | Optional score argument |
-|--------------|---------------|-------------------------|
-| `keywords` | `keyword_query` | `min_relevance_score` |
-| `research_question` | `research_question_id` | `min_relevance_score` |
-| `technical_challenge` | `technical_challenge_id` | `min_relevance_score` |
-| `research_topic` | `research_topic_id` | `min_relevance_score` |
-| `influence_score` | `min_influence_score` | `max_influence_score` |
+- `keyword_query` uses SQLite FTS5 and supports Boolean operators and prefix terms. An
+  empty or whitespace-only value applies no keyword filter.
+- `research_question_ids`, `technical_challenge_ids`, `constraint_ids`, and
+  `research_topic_ids` are lists of research-attribute IDs. An item can match any ID
+  within one list. Different filter kinds combine with AND. For example, a keyword query
+  and a challenge list retain only keyword matches linked to a listed challenge.
+- `min_relevance_score` applies the same inclusive minimum to every active
+  research-attribute filter. It has no effect when no attribute list is populated.
+- `min_influence_score` and `max_influence_score` define an inclusive influence range.
+  Either bound can be used alone. A bounded range excludes items with unknown influence.
+- `inserted_since` and `inserted_until` define an inclusive insertion-time window in
+  `YYYY-MM-DDTHH:MM:SSZ` UTC format. Either bound can be used alone. A bounded window
+  excludes legacy items whose insertion time is unknown.
 
-`query_type` is null by default. The script then selects the first populated argument in
-this order: `keyword_query`, `research_question_id`, `technical_challenge_id`, and
-`research_topic_id`. With none of these arguments, it returns all stored items. Set an
-explicit `query_type` to override this selection.
-
-For example:
-
-```bash
-python -m mourat.scripts.retrieve_content \
-  db_path=/path/to/mourat.db \
-  query_type=keywords \
-  keyword_query="transformer"
-```
-
-Keyword search uses SQLite FTS5 and supports Boolean operators and prefix terms. An
-empty or whitespace-only keyword query applies no keyword filter and returns all items,
-subject to the optional score filter. Research-attribute queries follow the relevance
-links written by collection pipelines. Influence-score queries select a score range.
-
-A technical-challenge ID selects its query automatically:
+All results use deterministic content-item ID ordering. This command combines keywords,
+two challenge IDs, a constraint, an influence floor, and an insertion-time window:
 
 ```bash
 python -m mourat.scripts.retrieve_content \
   db_path=/path/to/mourat.db \
-  technical_challenge_id=tc1
+  keyword_query="transformer" \
+  'technical_challenge_ids=[tc1,tc2]' \
+  'constraint_ids=[memory-limit]' \
+  min_influence_score=50 \
+  inserted_since=2026-01-01T00:00:00Z \
+  inserted_until=2026-01-31T23:59:59Z
 ```
 
 ### `calibrate_subreddit_stats.py`
