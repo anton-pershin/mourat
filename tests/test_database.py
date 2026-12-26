@@ -292,6 +292,29 @@ class TestContentItem:
             results = ci.list_content_items(conn, **bounds)
             assert [item["id"] for item in results] == expected_ids
 
+    @pytest.mark.parametrize(
+        ("parameter", "value"),
+        [
+            ("inserted_since", "not-a-timestamp"),
+            ("inserted_until", "2026-02-30T00:00:00Z"),
+            ("inserted_since", "2026-1-02T00:00:00Z"),
+            ("inserted_until", "2026-01-02T00:00:00+00:00"),
+            ("inserted_since", ""),
+            ("inserted_until", "2026-01-02T24:00:00Z"),
+        ],
+    )
+    def test_list_content_items_rejects_invalid_insertion_time_bounds(
+        self, conn, parameter, value
+    ):
+        statements = []
+        conn.set_trace_callback(statements.append)
+
+        with pytest.raises(ValueError, match=parameter):
+            ci.list_content_items(conn, **{parameter: value})
+
+        conn.set_trace_callback(None)
+        assert statements == []
+
     def test_apply_schema_upgrades_legacy_insertion_time(self, conn):
         ci.create_source_type(conn, "paper", "Paper")
         ci.create_platform(conn, "arxiv", "Arxiv")
