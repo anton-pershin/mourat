@@ -360,6 +360,15 @@ The supported filters are:
   `YYYY-MM-DDTHH:MM:SSZ` UTC format. Either bound can be used alone. A bounded window
   excludes legacy items whose insertion time is unknown.
 
+Programmatic callers of `mourat.database.query_engine.search_content_items` receive
+content-item dictionaries. When at least one research-attribute ID list is non-empty,
+each dictionary also contains `matched_attributes`. Every entry has exactly `type`,
+`id`, `relevance_score`, and `justification`, and describes a stored link that satisfies
+the requested IDs and inclusive `min_relevance_score`. Type codes are `constraint`,
+`rq`, `tc`, and `topic`. Unscored links have a null relevance score when no threshold
+excludes them. Entries are ordered by type and then attribute ID. The key is absent when
+no attribute filter is active; the Rich table presentation is unchanged.
+
 All results use deterministic content-item ID ordering. This command combines keywords,
 two challenge IDs, a constraint, an influence floor, and an insertion-time window:
 
