@@ -10,6 +10,7 @@
 | Research topic | A subject of research that can be linked to research questions or technical challenges. |
 | Constraint | A condition that refines the user's research questions, technical challenges, or research topics. |
 | Insertion time | The UTC date and time when a content item is inserted into the Mourat database. It is distinct from the content item's publication date. Rows inserted before this field existed have an unknown (`NULL`) insertion time. |
+| Matched attributes | The research-attribute links matched by active filters in `search_content_items`, returned with type, ID, relevance score, and justification. |
 
 ### Collection pipelines
 
