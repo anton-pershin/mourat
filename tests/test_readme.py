@@ -165,15 +165,20 @@ def test_readme_describes_shared_architecture_and_operation() -> None:
         assert text in README, f"Missing architecture or operation text: {text}"
 
 
-def test_readme_documents_only_supported_retrieval_query_types() -> None:
-    """The retrieval section matches the CLI dispatch in the implementation."""
+def test_readme_documents_composable_retrieval_filters() -> None:
+    """The retrieval section documents the implemented CLI filters."""
     section = _script_section("retrieve_content")
-    for query_type in (
-        "keywords",
-        "research_question",
-        "technical_challenge",
-        "research_topic",
-        "influence_score",
+    for argument in (
+        "keyword_query",
+        "research_question_ids",
+        "technical_challenge_ids",
+        "constraint_ids",
+        "research_topic_ids",
+        "min_influence_score",
+        "max_influence_score",
+        "min_relevance_score",
+        "inserted_since",
+        "inserted_until",
     ):
-        assert f"`{query_type}`" in section
-    assert "query_type=constraint" not in section
+        assert f"`{argument}`" in section
+    assert "query_type" not in section

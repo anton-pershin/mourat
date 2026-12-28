@@ -1,4 +1,4 @@
-"""Regression tests for the content-retrieval CLI query dispatch."""
+"""Regression tests for composable content-retrieval CLI filters."""
 
 from pathlib import Path
 
@@ -12,19 +12,22 @@ from mourat.database import init_db
 from mourat.database import research_domain as rd
 from mourat.scripts import retrieve_content
 
-ITEM_NAMES = ("Alpha paper", "Beta paper")
+ITEM_NAMES = ("Alpha paper", "Beta paper", "Gamma paper")
 
 
 def make_config(**overrides):
-    """Create retrieval configuration with no explicit query type by default."""
+    """Create an unconstrained retrieval configuration."""
     values = {
         "keyword_query": "",
-        "research_question_id": "",
-        "technical_challenge_id": "",
-        "research_topic_id": "",
-        "min_influence_score": 0,
-        "max_influence_score": 100,
+        "research_question_ids": [],
+        "technical_challenge_ids": [],
+        "constraint_ids": [],
+        "research_topic_ids": [],
+        "min_influence_score": None,
+        "max_influence_score": None,
         "min_relevance_score": None,
+        "inserted_since": None,
+        "inserted_until": None,
     }
     values.update(overrides)
     return OmegaConf.create(values)
@@ -37,27 +40,34 @@ def conn(tmp_path):
     ci.create_source_type(connection, "paper", "Paper")
     ci.create_platform(connection, "arxiv", "arXiv")
     ci.create_influence_metric(connection, "citations", "Citations")
-    ci.create_content_item(
-        connection,
-        "item1",
-        "Alpha paper",
-        source_type_id="paper",
-        platform_id="arxiv",
-        influence_metric_id="citations",
-        influence_score=70,
-    )
-    ci.create_content_item(
-        connection,
-        "item2",
-        "Beta paper",
-        source_type_id="paper",
-        platform_id="arxiv",
-        influence_metric_id="citations",
-        influence_score=30,
-    )
+    for item_id, name, score, inserted_at in (
+        ("item1", "Alpha paper", 70, "2026-01-02T00:00:00Z"),
+        ("item2", "Beta paper", 30, "2026-01-03T00:00:00Z"),
+        ("item3", "Gamma paper", None, None),
+    ):
+        ci.create_content_item(
+            connection,
+            item_id,
+            name,
+            source_type_id="paper",
+            platform_id="arxiv",
+            influence_metric_id="citations",
+            influence_score=score,
+        )
+        connection.execute(
+            "UPDATE content_items SET inserted_at = ? WHERE id = ?",
+            (inserted_at, item_id),
+        )
 
-    bd.create_technical_challenge(connection, "tc1", "Challenge")
+    bd.create_technical_challenge(connection, "tc1", "Challenge 1")
+    bd.create_technical_challenge(connection, "tc2", "Challenge 2")
     ci.add_item_technical_challenge(connection, "item1", "tc1", "match", 80)
+    ci.add_item_technical_challenge(connection, "item2", "tc2", "match", 90)
+
+    bd.create_constraint(connection, "c1", "Constraint 1")
+    bd.create_constraint(connection, "c2", "Constraint 2")
+    ci.add_item_constraint(connection, "item1", "c1", "match", 75)
+    ci.add_item_constraint(connection, "item2", "c2", "match", 85)
 
     rd.create_research_domain(connection, "rd1", "Domain")
     rd.create_research_direction(connection, "dir1", "Direction", "rd1")
@@ -94,22 +104,41 @@ def assert_items(output, expected):
         assert "No content items found." in output
 
 
-def test_default_arguments_return_all_items(conn, run_and_read):
+def test_default_arguments_return_all_items_including_null_scores(conn, run_and_read):
     output = run_and_read(conn, make_config())
     assert_items(output, ITEM_NAMES)
+    assert "N/A" in output
 
 
-def test_default_config_enables_automatic_query_selection():
+def test_default_config_exposes_all_composable_filters_without_query_type():
     config_path = (
         Path(__file__).parent.parent / "config" / "config_retrieve_content.yaml"
     )
     config = OmegaConf.load(config_path)
-    assert config.query_type is None
+
+    assert "query_type" not in config
+    assert config.keyword_query == ""
+    for key in (
+        "research_question_ids",
+        "technical_challenge_ids",
+        "constraint_ids",
+        "research_topic_ids",
+    ):
+        assert list(config[key]) == []
+    for key in (
+        "min_influence_score",
+        "max_influence_score",
+        "min_relevance_score",
+        "inserted_since",
+        "inserted_until",
+    ):
+        assert config[key] is None
 
 
 def test_default_arguments_report_an_empty_database(conn, run_and_read):
     for table in (
         "item_technical_challenges",
+        "item_constraints",
         "item_research_questions",
         "item_research_topics",
     ):
@@ -119,114 +148,81 @@ def test_default_arguments_report_an_empty_database(conn, run_and_read):
     assert_items(output, ())
 
 
-def test_technical_challenge_id_selects_linked_items(conn, run_and_read):
-    output = run_and_read(conn, make_config(technical_challenge_id="tc1"))
-    assert_items(output, ("Alpha paper",))
-
-
-def test_technical_challenge_id_applies_relevance_threshold(conn, run_and_read):
-    output = run_and_read(
-        conn,
-        make_config(technical_challenge_id="tc1", min_relevance_score=85),
-    )
-    assert_items(output, ())
-
-
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
         ({"keyword_query": "alpha"}, ("Alpha paper",)),
-        ({"research_question_id": "q1"}, ("Beta paper",)),
-        ({"research_topic_id": "topic1"}, ("Beta paper",)),
+        ({"research_question_ids": ["q1"]}, ("Beta paper",)),
+        ({"technical_challenge_ids": ["tc1"]}, ("Alpha paper",)),
+        ({"constraint_ids": ["c1"]}, ("Alpha paper",)),
+        ({"research_topic_ids": ["topic1"]}, ("Beta paper",)),
+        ({"min_influence_score": 40}, ("Alpha paper",)),
+        ({"max_influence_score": 40}, ("Beta paper",)),
+        (
+            {"inserted_until": "2026-01-02T00:00:00Z"},
+            ("Alpha paper",),
+        ),
+        (
+            {"inserted_since": "2026-01-03T00:00:00Z"},
+            ("Beta paper",),
+        ),
     ],
 )
-def test_automatic_query_selection(conn, run_and_read, overrides, expected):
+def test_individual_filters(conn, run_and_read, overrides, expected):
     output = run_and_read(conn, make_config(**overrides))
     assert_items(output, expected)
 
 
-@pytest.mark.parametrize(
-    ("overrides", "expected"),
-    [
-        (
-            {
-                "keyword_query": "alpha",
-                "research_question_id": "q1",
-                "technical_challenge_id": "tc1",
-                "research_topic_id": "topic1",
-            },
-            ("Alpha paper",),
-        ),
-        (
-            {
-                "research_question_id": "q1",
-                "technical_challenge_id": "tc1",
-                "research_topic_id": "topic1",
-            },
-            ("Beta paper",),
-        ),
-        (
-            {"technical_challenge_id": "tc1", "research_topic_id": "topic1"},
-            ("Alpha paper",),
-        ),
-    ],
-)
-def test_automatic_query_selection_priority(conn, run_and_read, overrides, expected):
-    output = run_and_read(conn, make_config(**overrides))
-    assert_items(output, expected)
-
-
-@pytest.mark.parametrize(
-    ("overrides", "expected"),
-    [
-        (
-            {
-                "query_type": "keywords",
-                "keyword_query": "alpha",
-                "research_question_id": "q1",
-            },
-            ("Alpha paper",),
-        ),
-        (
-            {
-                "query_type": "research_question",
-                "keyword_query": "alpha",
-                "research_question_id": "q1",
-            },
-            ("Beta paper",),
-        ),
-        (
-            {
-                "query_type": "technical_challenge",
-                "keyword_query": "beta",
-                "technical_challenge_id": "tc1",
-            },
-            ("Alpha paper",),
-        ),
-        (
-            {
-                "query_type": "research_topic",
-                "technical_challenge_id": "tc1",
-                "research_topic_id": "topic1",
-            },
-            ("Beta paper",),
-        ),
-        (
-            {"query_type": "influence_score", "keyword_query": "alpha"},
-            ITEM_NAMES,
-        ),
-    ],
-)
-def test_explicit_query_type_remains_authoritative(
-    conn, run_and_read, overrides, expected
-):
-    output = run_and_read(conn, make_config(**overrides))
-    assert_items(output, expected)
-
-
-def test_explicit_empty_keyword_query_returns_all_items(conn, run_and_read):
+def test_multiple_ids_match_any_linked_item(conn, run_and_read):
     output = run_and_read(
         conn,
-        make_config(query_type="keywords", technical_challenge_id="tc1"),
+        make_config(technical_challenge_ids=["tc1", "tc2"]),
     )
-    assert_items(output, ITEM_NAMES)
+    assert_items(output, ("Alpha paper", "Beta paper"))
+
+
+def test_relevance_threshold_combines_attribute_filters(conn, run_and_read):
+    output = run_and_read(
+        conn,
+        make_config(
+            technical_challenge_ids=["tc1"],
+            constraint_ids=["c1"],
+            min_relevance_score=70,
+        ),
+    )
+    assert_items(output, ("Alpha paper",))
+
+    output = run_and_read(
+        conn,
+        make_config(
+            technical_challenge_ids=["tc1"],
+            constraint_ids=["c1"],
+            min_relevance_score=85,
+        ),
+    )
+    assert_items(output, ())
+
+
+def test_keyword_and_attribute_filters_are_conjunctive(conn, run_and_read):
+    output = run_and_read(
+        conn,
+        make_config(keyword_query="alpha", research_question_ids=["q1"]),
+    )
+    assert_items(output, ())
+
+
+def test_all_cli_filters_compose_in_one_query(conn, run_and_read):
+    output = run_and_read(
+        conn,
+        make_config(
+            keyword_query="alpha",
+            technical_challenge_ids=["tc1"],
+            constraint_ids=["c1"],
+            min_relevance_score=70,
+            min_influence_score=60,
+            max_influence_score=80,
+            inserted_since="2026-01-02T00:00:00Z",
+            inserted_until="2026-01-02T00:00:00Z",
+        ),
+    )
+    assert_items(output, ("Alpha paper",))
