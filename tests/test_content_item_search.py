@@ -93,6 +93,18 @@ def result_ids(results):
     return [item["id"] for item in results]
 
 
+def matched_attribute(
+    attribute_type, attribute_id, relevance_score, justification="match"
+):
+    """Build an expected matched-attribute entry."""
+    return {
+        "type": attribute_type,
+        "id": attribute_id,
+        "relevance_score": relevance_score,
+        "justification": justification,
+    }
+
+
 def test_default_search_returns_all_content_columns_in_id_order(search_conn):
     results = qe.search_content_items(search_conn)
 
@@ -115,17 +127,22 @@ def test_empty_keyword_applies_no_filter(search_conn, keyword_query):
 
 
 @pytest.mark.parametrize(
-    ("filter_name", "ids", "expected"),
+    ("filter_name", "ids", "expected", "attribute_type", "scores"),
     [
-        ("technical_challenge_ids", ["tc2"], ["item-a", "item-b"]),
-        ("constraint_ids", ["c2"], ["item-b"]),
-        ("research_topic_ids", ["topic2"], ["item-b"]),
-        ("research_question_ids", ["q2"], ["item-b"]),
+        ("technical_challenge_ids", ["tc2"], ["item-a", "item-b"], "tc", [85, 90]),
+        ("constraint_ids", ["c2"], ["item-b"], "constraint", [40]),
+        ("research_topic_ids", ["topic2"], ["item-b"], "topic", [80]),
+        ("research_question_ids", ["q2"], ["item-b"], "rq", [70]),
     ],
 )
-def test_each_research_attribute_filter(search_conn, filter_name, ids, expected):
+def test_each_research_attribute_filter(
+    search_conn, filter_name, ids, expected, attribute_type, scores
+):
     results = qe.search_content_items(search_conn, **{filter_name: ids})
     assert result_ids(results) == expected
+    assert [result["matched_attributes"] for result in results] == [
+        [matched_attribute(attribute_type, ids[0], score)] for score in scores
+    ]
 
 
 def test_ids_within_one_attribute_kind_use_or_without_duplicates(search_conn):
@@ -133,6 +150,11 @@ def test_ids_within_one_attribute_kind_use_or_without_duplicates(search_conn):
         search_conn, technical_challenge_ids=["tc1", "tc2"]
     )
     assert result_ids(results) == ["item-a", "item-b", "item-c"]
+    assert [result["matched_attributes"] for result in results] == [
+        [matched_attribute("tc", "tc1", 80), matched_attribute("tc", "tc2", 85)],
+        [matched_attribute("tc", "tc2", 90)],
+        [matched_attribute("tc", "tc1", 40)],
+    ]
 
 
 def test_empty_attribute_id_list_applies_no_filter(search_conn):
@@ -150,6 +172,12 @@ def test_all_filter_kinds_combine_with_and(search_conn):
         research_question_ids=["q1"],
     )
     assert result_ids(results) == ["item-a"]
+    assert results[0]["matched_attributes"] == [
+        matched_attribute("constraint", "c1", 70),
+        matched_attribute("rq", "q1", 90),
+        matched_attribute("tc", "tc1", 80),
+        matched_attribute("topic", "topic1", 60),
+    ]
 
 
 def test_disjoint_attribute_kinds_return_no_items(search_conn):
@@ -169,6 +197,10 @@ def test_relevance_threshold_applies_to_every_active_attribute_kind(search_conn)
         min_relevance_score=65,
     )
     assert result_ids(results) == ["item-a"]
+    assert results[0]["matched_attributes"] == [
+        matched_attribute("constraint", "c1", 70),
+        matched_attribute("tc", "tc1", 80),
+    ]
 
 
 def test_relevance_threshold_allows_any_qualifying_id_in_a_list(search_conn):
@@ -178,11 +210,55 @@ def test_relevance_threshold_allows_any_qualifying_id_in_a_list(search_conn):
         min_relevance_score=85,
     )
     assert result_ids(results) == ["item-a", "item-b"]
+    assert [result["matched_attributes"] for result in results] == [
+        [matched_attribute("tc", "tc2", 85)],
+        [matched_attribute("tc", "tc2", 90)],
+    ]
+
+
+def test_unscored_attribute_is_returned_without_threshold_and_excluded_with_one(
+    search_conn,
+):
+    bd.create_technical_challenge(search_conn, "tc3", "Challenge 3")
+    ci.add_item_technical_challenge(
+        search_conn, "item-a", "tc3", "Not scored", relevance_score=None
+    )
+
+    results = qe.search_content_items(search_conn, technical_challenge_ids=["tc3"])
+
+    assert result_ids(results) == ["item-a"]
+    assert results[0]["matched_attributes"] == [
+        matched_attribute("tc", "tc3", None, "Not scored")
+    ]
+    assert (
+        qe.search_content_items(
+            search_conn,
+            technical_challenge_ids=["tc3"],
+            min_relevance_score=0,
+        )
+        == []
+    )
 
 
 def test_relevance_threshold_without_attributes_applies_no_filter(search_conn):
     results = qe.search_content_items(search_conn, min_relevance_score=100)
     assert result_ids(results) == ["item-a", "item-b", "item-c", "item-d"]
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"keyword_query": "alpha"},
+        {"min_influence_score": 0},
+        {"inserted_since": "2026-01-01T00:00:00Z"},
+        {"min_relevance_score": 100},
+        {"technical_challenge_ids": []},
+    ],
+)
+def test_no_active_attribute_filter_omits_matched_attributes(search_conn, filters):
+    results = qe.search_content_items(search_conn, **filters)
+    assert results
+    assert all("matched_attributes" not in result for result in results)
 
 
 @pytest.mark.parametrize(
@@ -223,7 +299,7 @@ def test_insertion_window_is_inclusive_and_excludes_legacy_rows(
     assert result_ids(results) == expected
 
 
-def test_one_statement_composes_keyword_attributes_scores_and_time(search_conn):
+def test_content_item_query_composes_keyword_attributes_scores_and_time(search_conn):
     statements = []
     search_conn.set_trace_callback(statements.append)
 

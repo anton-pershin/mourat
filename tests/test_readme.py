@@ -182,3 +182,18 @@ def test_readme_documents_composable_retrieval_filters() -> None:
     ):
         assert f"`{argument}`" in section
     assert "query_type" not in section
+
+
+def test_readme_documents_matched_attribute_search_results() -> None:
+    """The retrieval section documents relevance evidence for API callers."""
+    section = _script_section("retrieve_content")
+    for text in (
+        "matched_attributes",
+        "relevance_score",
+        "justification",
+        "`constraint`",
+        "`rq`",
+        "`tc`",
+        "`topic`",
+    ):
+        assert text in section

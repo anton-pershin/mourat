@@ -566,6 +566,14 @@ class TestItemConstraints:
         content_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(content_items)")
         }
-        assert set(results[0]) == content_columns
+        assert set(results[0]) == content_columns | {"matched_attributes"}
+        assert results[0]["matched_attributes"] == [
+            {
+                "type": "constraint",
+                "id": "c1",
+                "relevance_score": 40,
+                "justification": "match",
+            }
+        ]
         # Below threshold: excluded
         assert qe.search_by_constraint(conn, "c1", min_score=50) == []

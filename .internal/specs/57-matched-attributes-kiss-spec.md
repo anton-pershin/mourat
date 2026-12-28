@@ -29,6 +29,13 @@ Expected behavior variants:
 - **T5 (R4–R6, B6):** Adapt the constraint-wrapper regression to the new exact result shape and evidence. Preserve no-match and CLI tests. Assert that the README documents `matched_attributes` and its type codes.
 - **T6 (Regression):** Run the new focused tests before implementation and confirm failures caused by the missing field. After implementation, run the complete pytest suite, Black, isort, Pylint, and mypy on changed Python files. Check the final diff for unrelated changes and sensitive information.
 
+Final verification:
+
+- Before implementation, the focused run had 11 expected failures and 28 passes. The failures showed the missing `matched_attributes` field, wrapper shape, and README contract.
+- After implementation, the same focused run passed 39 tests. The complete suite passed 594 tests.
+- Black and isort checks passed for all changed Python files. Mypy passed for the query engine. Pylint rated it 10.00/10, and errors-only Pylint passed for the changed test files.
+- No validation subproject exists, so full validation is not applicable.
+
 ### 3. High-level solution design
 
 The content-retrieval transformer changes. The producer, database schema, stored data, collection pipelines, and CLI presentation remain unchanged.
